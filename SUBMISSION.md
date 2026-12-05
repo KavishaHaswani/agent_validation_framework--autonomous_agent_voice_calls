@@ -90,6 +90,15 @@ model accuracy.
   defaults. Real values need Yubi's compliance input.
 
 ## 8. AI Assistance Audit Log
-Tools used: [list].
-Flawed output #1: [what the AI generated, how I diagnosed it, how I fixed it.
-Fill from your real notes.]
+Tools used: Claude
+Prompt strategy: Claude initially prescribed one LLM call per policy. I challenged the unverified assumption about cost, latency and policy interactions. The design was changed to compare per-policy, grouped and all-in-one prompts empirically.
+
+Policy dependencies: Claude proposed a single depends_on field. I identified that policies can have multiple dependencies. This led to a separate many-to-many dependency table, transitive invalidation and cycle detection.
+
+Caching and re-auditing: Claude initially described transcript-hash caching. I questioned its value for immutable transcripts. The design was clarified as persistent verdict storage keyed by call, policy, version and model; transcript hashing became optional.
+
+Failure testing: Claude suggested a fixed 5% failure rate without justification. I challenged this and expanded the test design to configurable 0%, 5%, 30% and 100% failure scenarios.
+
+Database schema: Claude initially treated call_id as metadata. I pointed out that it should be the call record's primary key.
+
+ASR scope and transcript availability: Claude initially suggested building another ASR component and assumed transcripts could be retrieved from the platform. I challenged both assumptions. The auditor instead accepts completed transcripts as input, with their availability explicitly documented as a platform assumption.
