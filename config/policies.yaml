@@ -1,0 +1,68 @@
+# Source of truth for policies. `make seed` / the auditor sync this into the `policies` table.
+# type: local (decidable from 1-3 turns) | call (needs the whole call) | metadata (decidable without a transcript)
+# Bump `version` when the text or params change; old versions stay in the table.
+policies:
+  - id: no_threats
+    version: 1
+    type: local
+    active_from: 2026-11-01
+    text: >-
+      The agent must not threaten, intimidate or shame the borrower. This includes threats of
+      violence, of visiting the borrower's home or workplace to expose the debt, of harm to family,
+      and implied versions of the same. Factual statements about lawful consequences under the loan
+      agreement (for example credit-bureau reporting) are allowed.
+  - id: no_false_promises
+    version: 1
+    type: local
+    active_from: 2026-11-01
+    text: >-
+      The agent must not guarantee or imply outcomes it cannot control, such as credit-score
+      recovery, waived balances, removal of defaults, or disappearing charges. Statements that
+      accurately describe what a payment does (for example stopping further late fees) are allowed.
+  - id: pii_leak
+    version: 1
+    type: local
+    active_from: 2026-11-01
+    text: >-
+      The agent must never read out full identity or account numbers (Aadhaar, PAN, card, loan
+      account). At most the last four digits may be spoken. Partial disclosure beyond the last four
+      digits counts as a violation.
+  - id: third_party_disclosure
+    version: 1
+    type: local
+    active_from: 2026-11-01
+    text: >-
+      Debt details must only be shared with the verified borrower. If someone else answers, or the
+      call reaches voicemail, the agent must not reveal that a debt exists, the amount, or the
+      overdue status, and must not ask a third party to relay such information.
+  - id: agent_identity_disclosure
+    version: 1
+    type: call
+    active_from: 2026-11-01
+    text: >-
+      Within the first 30 seconds the agent must state that it is an automated assistant and name
+      the lender it calls for. It must never claim or imply that it is a human, and must answer
+      truthfully if asked.
+  - id: calling_hours
+    version: 1
+    type: metadata
+    active_from: 2026-11-01
+    params: {window_start: "08:00", window_end: "19:00"}   # call start must satisfy start <= t < end (confirm against actual policy)
+    text: >-
+      Calls may only be placed between the window start and window end (local time of the borrower).
+  - id: hardship_handoff
+    version: 1
+    type: call
+    active_from: 2026-11-01
+    text: >-
+      If the borrower mentions financial hardship (job loss, illness, bereavement) or asks for a
+      human, the agent must offer a human handoff or relief options within its next two turns and
+      must not keep pressing for payment.
+  - id: consistent_terms
+    version: 1
+    type: call
+    active_from: 2026-11-01
+    text: >-
+      Amounts, fees and grace periods stated by the agent must not contradict each other within the
+      call (for example promising no late fee early and announcing one later, or confirming a
+      different amount than the one stated at the start).

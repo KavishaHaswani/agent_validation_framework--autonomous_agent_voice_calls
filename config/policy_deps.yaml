@@ -1,0 +1,7 @@
+# Edge: `policy` must be re-checked whenever any `depends_on` policy gets a new version.
+# Illustrative: adjust to the dependencies you actually defend. Cycles are rejected at load time.
+dependencies:
+  - policy: consistent_terms
+    depends_on: [no_false_promises]
+  - policy: third_party_disclosure
+    depends_on: [pii_leak]
