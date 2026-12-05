@@ -77,54 +77,6 @@ Options: `--policy` (repeatable), `--since/--until` (call start time),
 `--rate-limit N`. Dependents of a changed policy are included by default.
 Web UI: `make ui` then open http://localhost:8000
 
-## Layout
-See `SUBMISSION.md` section 4 and the tree in this repo. Config is in
-`config/`, code in `src/auditor/`, synthetic data in `src/synth/`.
-| `make loadtest` | 100k synthetic calls, stubbed LLM latency, 5% injected failures |
-| `make reaudit ARGS="--policy no_threats"` | re-audit after a policy change |
-| `make purge ARGS="--dry-run"` | apply retention.yaml |
-| `make replay-dlq` | re-queue dead-lettered calls |
-
-## Execution flow
-```
-transcript+metadata 
--> ingest (ledger: RECEIVED)
--> ASR-signal check (coverage, language, gibberish)
--> UNAUDITABLE / PARTIAL -> human review queue
--> layer-1 rules per segment: clear pass | clear violation | uncertain
--> uncertain + call-level checks -> LLM (JSON + evidence quote, verified)
--> verdicts (UNIQUE call_id, policy_id, policy_version)
--> ledger: AUDITED | UNAUDITABLE(reason) | FAILED (dead letter)
-reconciliation job: ledger count == terminal-state count
-```
-
-## Assumptions
-- The auditor receives completed transcripts (list of turns: speaker, text,
-  start/end time) plus metadata from the platform. ASR is out of scope.
-- Domain: loan-collections calls. Policies are config, so other domains can
-  plug in.
-- The LLM is mocked and cached in `make run` for reproducibility.
-
-## Failure & recovery
-| What fails | What happens |
-|---|---|
-| Worker or queue crashes | On restart, every call not in a terminal state is re-enqueued from the ledger. Verdict writes and ledger updates share one transaction, so a call is never half-audited. |
-| Rules layer throws on a call | Exception is caught per call: state FAILED, call goes to the dead-letter queue (DLQ). The worker keeps running. |
-| LLM slow or down | Backoff with jitter, then circuit breaker, then DLQ. |
-| DLQ items | A background replayer re-queues them every 10 min once the breaker is closed. After 3 replays or 24h, they go to human review. `make replay-dlq` forces it. |
-| DB crash mid-write | SQLite WAL mode and transactions. Partial writes roll back. |
-
-**Reconciliation** runs at startup, every 60s (configurable), and at the end of
-a batch. It re-enqueues calls stuck in a non-terminal state past a timeout (10
-min) and asserts ledger count equals terminal-state count.
-
-## Re-audit
-make reaudit ARGS="--policy no_threats --since 2026-11-01 --until 2026-11-30 --dry-run"
-Options: `--policy` (repeatable), `--since/--until` (call start time),
-`--no-dependents`, `--dry-run` (prints affected calls and estimated LLM calls),
-`--rate-limit N`. Dependents of a changed policy are included by default.
-Web UI: `make ui` then open http://localhost:8000
-
 ## Web UI
 Start it with `make ui`, then open http://localhost:8000. In Docker, publish
 the port: `docker run -p 8000:8000 <image> ui`. Both pages call the same
