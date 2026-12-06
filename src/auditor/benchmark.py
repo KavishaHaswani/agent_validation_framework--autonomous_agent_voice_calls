@@ -187,12 +187,19 @@ def load_calls(path: str | Path) -> list[dict[str, Any]]:
     ]
 
 
+def _policy_map(policies: dict[str, Policy] | Iterable[Policy]) -> dict[str, Policy]:
+    if isinstance(policies, dict):
+        return policies
+    return {p.policy_id: p for p in policies}
+
+
 def ground_truth(record: dict[str, Any], policies: dict[str, Policy]) -> Optional[dict[str, VerdictValue]]:
     """Return per-policy ground truth, or None when the call is unauditable."""
+    policies = _policy_map(policies)
     label = record.get("labels", {})
     if str(label.get("expected_terminal", "")).startswith("UNAUDITABLE_"):
         return None
-    truth = {pid: VerdictValue.PASS for pid in policies}
+    truth = {pid: VerdictValue.PASS for pid in policies.keys()}
     for violation in label.get("violations", []):
         truth[violation["policy_id"]] = VerdictValue.VIOLATION
     for policy_id in label.get("unprovable", []):
@@ -209,6 +216,7 @@ async def evaluate_style(
     sample_rate: float = 0.05,
     apply_sampled_llm: bool = False,
 ) -> StyleMetrics:
+    policies = _policy_map(policies)
     metrics = StyleMetrics(style=style)
     config = FunnelConfig(
         prompt_style=style,
@@ -287,6 +295,7 @@ async def record_fixtures_for_calls(
     sample_rate: float = 0.05,
 ) -> int:
     """Run the funnel and append every request/response to the replay file."""
+    policies = _policy_map(policies)
     recorder = ReplayMockLLMClient(
         fixtures_path,
         fallback=base_client,
@@ -424,7 +433,12 @@ def main() -> None:
     args = parser.parse_args()
     load_env()
 
-    policies = load_policies()
+    loaded_policies = load_policies()
+    policies = (
+        loaded_policies
+        if isinstance(loaded_policies, dict)
+        else {p.policy_id: p for p in loaded_policies}
+    )
     calls = load_calls(args.calls)
     if args.limit:
         calls = calls[: args.limit]

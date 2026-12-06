@@ -50,6 +50,11 @@ class AudibilityClass(str, Enum):
     UNAUDITABLE = "UNAUDITABLE"
 
 
+AUDITABLE = AudibilityClass.AUDITABLE.value
+PARTIAL = AudibilityClass.PARTIAL.value
+UNAUDITABLE = AudibilityClass.UNAUDITABLE.value
+
+
 @dataclass(frozen=True)
 class ASRThresholds:
     """Configurable thresholds loaded from config/policies.yaml domain.asr_thresholds."""
@@ -114,6 +119,16 @@ class ASRReport:
     review_reasons: tuple[ReviewReason, ...] = ()
     inaudible_turn_indices: tuple[int, ...] = ()
     turn_assessments: tuple[TurnSignalAssessment, ...] = field(default_factory=tuple)
+
+    @property
+    def classification(self) -> str:
+        """String form used by the benchmark/funnel compatibility layer."""
+        return self.audibility.value
+
+    @property
+    def masked_turn_indices(self) -> tuple[int, ...]:
+        """Turns excluded from rule evaluation because they are inaudible."""
+        return self.inaudible_turn_indices
 
     @property
     def needs_review(self) -> bool:
@@ -399,3 +414,20 @@ def evaluate_asr_signals(
         inaudible_turn_indices=(),
         turn_assessments=assessments,
     )
+
+
+def analyze_call(call: Any) -> ASRReport:
+    """Assess a normalized call or raw mapping using the ASR gate.
+
+    The benchmark and funnel modules use this call-shaped entry point while the
+    underlying implementation works on turns directly.
+    """
+    if isinstance(call, dict):
+        turns = call.get("turns") or []
+        metadata = call.get("metadata") or {}
+        language = metadata.get("language") if isinstance(metadata, dict) else getattr(metadata, "language", None)
+    else:
+        turns = getattr(call, "turns", []) or []
+        metadata = getattr(call, "metadata", None)
+        language = getattr(metadata, "language", None)
+    return evaluate_asr_signals(turns, call_language=language)

@@ -6,7 +6,7 @@ never suppress a CLEAR_VIOLATION or flip CLEAR_PASS / UNCERTAIN.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -96,12 +96,20 @@ def _search_any(patterns: Sequence[re.Pattern[str]], text: str) -> Optional[re.M
     return None
 
 
-def load_policies(path: str | Path = DEFAULT_POLICIES_PATH) -> list[Policy]:
+class PolicyMap(dict[str, Policy]):
+    """Policy mapping that also supports legacy list-style iteration."""
+
+    def __iter__(self):
+        return iter(self.values())
+
+
+def load_policies(path: str | Path = DEFAULT_POLICIES_PATH) -> PolicyMap:
     """Load versioned policy definitions from config/policies.yaml."""
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    policies: list[Policy] = []
+    policies = PolicyMap()
     for item in raw.get("policies") or []:
-        policies.append(Policy.model_validate(item))
+        policy = Policy.model_validate(item)
+        policies[policy.policy_id] = policy
     return policies
 
 
@@ -516,3 +524,66 @@ def evaluate_rules(
 ) -> list[RuleResult]:
     """Alias used by the audit pipeline."""
     return evaluate_call(call, asr_report=asr_report, policies_path=policies_path)
+
+
+class RuleEngine:
+    """Compatibility facade used by the funnel's per-policy and per-turn flow."""
+
+    def __init__(
+        self,
+        policies: Optional[dict[str, Policy]] = None,
+        policies_path: str | Path = DEFAULT_POLICIES_PATH,
+    ) -> None:
+        self.policies = dict(policies.items()) if policies is not None else {
+            p.policy_id: p for p in load_policies(policies_path)
+        }
+        self._call: Optional[CallRecord] = None
+
+    def _policy(self, policy: Policy | str) -> Policy:
+        if isinstance(policy, Policy):
+            return policy
+        return self.policies[policy]
+
+    @staticmethod
+    def _coerce_call(call: CallRecord | dict[str, Any]) -> CallRecord:
+        return CallRecord.model_validate(call) if isinstance(call, dict) else call
+
+    @staticmethod
+    def _coerce_turn(turn: Turn | dict[str, Any]) -> Turn:
+        return Turn.model_validate(turn) if isinstance(turn, dict) else turn
+
+    def evaluate(
+        self,
+        policy: Policy | str,
+        call: CallRecord | dict[str, Any],
+        asr_report: Optional[ASRReport] = None,
+    ) -> RuleResult:
+        self._call = self._coerce_call(call)
+        return evaluate_policy(self._policy(policy), self._call, asr_report=asr_report)
+
+    def evaluate_turn(
+        self,
+        policy: Policy | str,
+        turn: Turn | dict[str, Any],
+        index: int,
+    ) -> RuleResult:
+        coerced_turn = self._coerce_turn(turn)
+        if self._call is not None:
+            single = self._call.model_copy(update={"turns": [coerced_turn]})
+        else:
+            single = CallRecord(call_id=f"turn-{index}", turns=[coerced_turn])
+        result = evaluate_policy(self._policy(policy), single)
+        if result.evidence_turn is not None:
+            result = replace(result, evidence_turn=index)
+        return result
+
+    def evaluate_all(
+        self,
+        call: CallRecord | dict[str, Any],
+        asr_report: Optional[ASRReport] = None,
+    ) -> list[RuleResult]:
+        self._call = self._coerce_call(call)
+        return [
+            self.evaluate(policy, self._call, asr_report=asr_report)
+            for policy in self.policies.values()
+        ]
