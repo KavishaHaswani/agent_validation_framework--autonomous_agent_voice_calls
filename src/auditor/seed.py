@@ -46,7 +46,12 @@ def minutes(s: str) -> int:
 
 
 def add_verdict(con, call_id, pid, ver, model, verdict, evidence, ts):
-    con.execute("INSERT OR IGNORE INTO verdicts VALUES (?,?,?,?,?,?,?)", (call_id, pid, ver, model, verdict, evidence, ts))
+    con.execute(
+        "INSERT OR IGNORE INTO verdicts "
+        "(call_id, policy_id, policy_version, model, verdict, evidence, created_at) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (call_id, pid, ver, model, verdict, evidence, ts),
+    )
 
 
 def add_review(con, call_id, reason, ts):
