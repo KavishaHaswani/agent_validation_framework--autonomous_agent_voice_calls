@@ -22,8 +22,9 @@ Behavior lives in config, not in code, so other domains can plug in.
 Output and fixtures, not code.
 | Path | Purpose |
 |---|---|
-| `data/sample/` | Small committed set of synthetic labeled calls used by `make run` |
-| `data/fixtures/llm_replay.jsonl` | Recorded real LLM request/response pairs replayed by the mock client |
+| `data/sample/` | Committed set of synthetic labeled calls used by the benchmark |
+| `data/results/` | Local benchmark output; gitignored |
+| `data/fixtures/` | Local replay fixtures recorded with `--record-fixtures`; gitignored |
 
 ## src/auditor/ (the pipeline)
 | File | Purpose |

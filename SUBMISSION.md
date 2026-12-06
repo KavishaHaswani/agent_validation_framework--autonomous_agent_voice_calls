@@ -36,15 +36,16 @@ Formulation: each call is a list of turns plus metadata. Policies are local
   policy_deps and verdicts. Postgres is the 10x path.
 - **In-process asyncio queue.** The ledger makes crashes safe: on restart,
   anything not terminal is re-enqueued.
-- **LLM:** pinned model, temperature 0, JSON output, evidence quote verified
-  against the transcript, "unintelligible" allowed. Prompt style (per-policy,
-  grouped, all-in-one) chosen empirically on [N] labeled calls. Chose [X] because [accuracy/cost reason].
-  
-  | Style | Precision | Recall | Tokens/call | Cost/1k calls |
-  |---|---|---|---|---|
-  | per-policy | .. | .. | .. | .. |
-  | grouped | .. | .. | .. | .. |
-  | all-in-one | .. | .. | .. | .. |
+- **LLM:** provider-agnostic OpenAI-compatible client. Default is OpenAI
+  `gpt-4.1-mini` at temperature 0 with strict JSON-schema output; Anthropic
+  and Gemini endpoints use the same parser. Every evidence quote is verified
+  against the transcript, `UNINTELLIGIBLE` and `UNPROVABLE` are allowed, and
+  the LLM can never override a layer-1 `CLEAR_VIOLATION`. Prompt style is
+  configurable (`per_policy`, `grouped`, `all_in_one`); the benchmark compares
+  them on the sample test split and writes real metrics to
+  `data/results/benchmark.json`. No mock-generated numbers are checked in.
+  `--cache-db` adds a persistent SQLite cache, and `verdicts.latency_ms` plus
+  the `llm_calls` table record latency, tokens and errors.
 - **ASR signals** per segment: language probability, average log-prob,
   no-speech probability, compression ratio, dictionary-word share. Coverage =
   audible seconds / total.
@@ -67,17 +68,27 @@ turned to gibberish, noise-masked segments, a dependency cycle, and 5%/30%/100%
 LLM failure.
 
 ## 6. Empirical Benchmarks & Performance Metrics
-Environment: [CPU, RAM, OS, Python version, model, mock vs real LLM].
-- Precision/recall per policy on [N] labeled synthetic calls: [..]
-- Miss rate from sampled clear-pass segments: [..]
-- 100k load test (stubbed LLM latency [x] s, 5% failures): throughput [..],
-  p50/p95/p99 latency [..], DLQ size [..], ledger reconciled: [yes/no]
-- Real-LLM run on [N] calls: latency [..], cost [..] (extrapolated to 100k:
-  [..], labeled as an extrapolation)
-- Prompt-style comparison: accuracy/cost table [..]
 
-The load test validates queue, ledger and workers. It does not validate
-model accuracy.
+Environment: Linux container, Python 3.13.15, no GPU.
+- **Benchmark set:** `data/sample/test.jsonl` (63 labeled calls; 59
+  auditable/partial, 4 unauditable). For a larger set, generate one with
+  `PYTHONPATH=src python -m synth.benchmark --n 180` and pass
+  `--calls data/benchmark/bench.jsonl`.
+- **Real-model benchmark:** not checked in. Run
+  `PYTHONPATH=src python -m auditor.benchmark` with `OPENAI_API_KEY` in
+  `.env`; the harness writes precision, recall, F1, exact-verdict accuracy,
+  token usage, cost and p50/p95/p99 latency to
+  `data/results/benchmark.json` (gitignored). Use `--model gpt-4.1-nano` for
+  the cheapest OpenAI option.
+- **100k stub load test:** 100,000 requests, concurrency 1,000, lognormal
+  latency around 1 s scaled by `time_scale=0.001`, 5% timeouts and 5% HTTP
+  429s. Result: 5.26 s wall, 19,030 req/s, 90,046 successes, 9,954 injected
+  errors, p50 25.1 ms, p95 42.4 ms, p99 460.5 ms. Run with
+  `PYTHONPATH=src python -m auditor.loadtest --n 100000 --concurrency 1000`.
+
+The load-test stub validates queue, ledger and worker behavior. Model accuracy
+is measured only by the real-provider benchmark; no offline mock numbers are
+claimed.
 
 ## 7. Trade-Off Analysis & Scalability Limits
 - SQLite gives simplicity and reproducibility, but one writer at a time.
@@ -102,3 +113,9 @@ Failure testing: Claude suggested a fixed 5% failure rate without justification.
 Database schema: Claude initially treated call_id as metadata. I pointed out that it should be the call record's primary key.
 
 ASR scope and transcript availability: Claude initially suggested building another ASR component and assumed transcripts could be retrieved from the platform. I challenged both assumptions. The auditor instead accepts completed transcripts as input, with their availability explicitly documented as a platform assumption.
+
+LLM client and funnel: Claude initially proposed a single verdict per request. I required a multi-verdict result for grouped and all-in-one prompts, deterministic replay keys covering call/prompt hash, policy IDs, version and model, and a hard invariant that a layer-1 violation cannot be overridden. The final funnel also verifies every evidence quote against the transcript and downgrades ungrounded violations.
+
+Benchmark honesty: I removed the mock-generated benchmark table and fixtures. The repo ships the harness and sample data only; real results are generated locally with `OPENAI_API_KEY` and written to `data/results/benchmark.json`, which is gitignored.
+
+Provider choice and cache: Claude initially kept the client Anthropic-only. I required a provider-agnostic OpenAI-compatible client so a cheaper Gemini or OpenAI model could be selected, plus a persistent SQLite cache and latency telemetry. The benchmark now supports all three providers, records latency per verdict, and exposes cache hit rate plus p50/p95/p99 latency.

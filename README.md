@@ -1,41 +1,31 @@
-# Agent Validation Framework for AI Voice Agent Safety & Invariant Verification
-
-A passive, post-call audit pipeline built for **100,000+ outbound voice-agent calls per
-day** (about 1.2 calls/s average, tested to 10x bursts on one machine).
-Every call transcript is audited against versioned policies, and every call
-ends in an accounted-for terminal state.
-
-## Run (one command)
-```
-make run
-```
-Builds the container, generates sample calls, audits them with the mock LLM
-(no API key needed), and prints a report. Target: under 3 minutes.
-
-Other commands:
-| Command | Purpose |
-|---|---|
-| `make test` | unit, edge-case, invariant and adversarial tests |# Yubi Challenge – Problem 4: AI Voice Agent Safety & Invariant Verification
+# Yubi Challenge – Problem 4: AI Voice Agent Safety & Invariant Verification
 
 A passive, post-call audit pipeline for outbound loan-collections voice agents.
 Every call transcript is audited against versioned policies, and every call
 ends in an accounted-for terminal state.
 
-## Run (one command)
+## Quick start
+
+```bash
+cp .env.example .env
+# set OPENAI_API_KEY in .env
+PYTHONPATH=src python -m auditor.benchmark
 ```
-make run
-```
-Builds the container, generates sample calls, audits them with the mock LLM
-(no API key needed), and prints a report. Target: under 3 minutes.
+
+This audits `data/sample/test.jsonl` with OpenAI and writes
+`data/results/benchmark.json`. No key? Use `--client heuristic` for the
+deterministic offline client.
 
 Other commands:
+
 | Command | Purpose |
 |---|---|
-| `make test` | unit, edge-case, invariant and adversarial tests |
-| `make loadtest` | 100k synthetic calls, stubbed LLM latency, 5% injected failures |
-| `make reaudit ARGS="--policy no_threats"` | re-audit after a policy change |
-| `make purge ARGS="--dry-run"` | apply retention.yaml |
-| `make replay-dlq` | re-queue dead-lettered calls |
+| `python -m pytest` | unit, edge-case, invariant and adversarial tests |
+| `PYTHONPATH=src python -m auditor.loadtest --n 100000 --concurrency 1000` | 100k synthetic requests with stubbed LLM latency and injected failures |
+| `PYTHONPATH=src python -m auditor.benchmark --client heuristic` | offline prompt-style comparison |
+| `PYTHONPATH=src python -m auditor.cache --db data/cache/llm.sqlite` | cache and latency stats |
+| `PYTHONPATH=src python -m synth.benchmark --n 180` | generate a larger benchmark set |
+
 
 ## Execution flow
 ```
@@ -55,7 +45,67 @@ reconciliation job: ledger count == terminal-state count
   start/end time) plus metadata from the platform. ASR is out of scope.
 - Domain: loan-collections calls. Policies are config, so other domains can
   plug in.
-- The LLM is mocked and cached in `make run` for reproducibility.
+- The LLM client is provider-agnostic; local runs read the untracked `.env` file.
+
+## LLM clients and benchmark
+
+The auditor reads provider keys from the process environment. For local runs,
+copy `.env.example` to `.env` and fill in `OPENAI_API_KEY`; `benchmark.py`
+loads it automatically.
+
+- `openai` - default. OpenAI chat-completions API, strict JSON schema.
+- `anthropic` - pinned `claude-3-5-haiku-20241022`, temperature 0, JSON-only.
+- `gemini` - Gemini's OpenAI-compatible endpoint.
+- `heuristic` - deterministic offline client, no key.
+- `replay` - replays fixtures you generate with `--record-fixtures`.
+- `stub` - load-test client with configurable latency, timeouts and HTTP 429s.
+
+```bash
+cp .env.example .env
+# set OPENAI_API_KEY in .env
+PYTHONPATH=src python -m auditor.benchmark
+```
+
+Defaults:
+- calls: `data/sample/test.jsonl`
+- client: `openai`
+- output: `data/results/benchmark.json` (gitignored)
+
+Useful variants:
+
+```bash
+# cheapest OpenAI model
+PYTHONPATH=src python -m auditor.benchmark --model gpt-4.1-nano
+
+# Gemini
+PYTHONPATH=src python -m auditor.benchmark --client gemini
+
+# offline, no key
+PYTHONPATH=src python -m auditor.benchmark --client heuristic
+
+# larger generated benchmark set (gitignored)
+PYTHONPATH=src python -m synth.benchmark --n 180
+PYTHONPATH=src python -m auditor.benchmark --calls data/benchmark/bench.jsonl
+```
+
+Optional overrides: `OPENAI_MODEL`, `OPENAI_BASE_URL`, `GEMINI_MODEL`,
+`GEMINI_BASE_URL`, `ANTHROPIC_MODEL`.
+
+The `--cache-db` flag wraps the provider in a SQLite response cache. Cache
+hits cost no tokens. Use `--cache-key-mode content` to deduplicate identical
+prompts across different calls; the default `call` mode keeps strict per-call
+provenance. Per-call latency, token counts, errors, and p50/p95/p99 latency
+are stored in `llm_calls`; inspect them with:
+
+```bash
+PYTHONPATH=src python -m auditor.cache --db data/cache/llm.sqlite
+```
+
+`verdicts.latency_ms` also stores the LLM latency for each policy verdict.
+
+Cost is computed from actual token usage using `PRICING_BY_MODEL` in
+`src/auditor/benchmark.py`. Override with `--pricing-input` and
+`--pricing-output` if your contract differs.
 
 ## Failure & recovery
 | What fails | What happens |
@@ -99,7 +149,7 @@ functions as the CLI, so behavior is identical.
   evidence span the auditor quoted.
 - The reviewer picks Confirm violation, False positive, or Escalate, and can
   add a note. Decisions are stored in `review_decisions` and feed the
-  precision numbers in `SUBMISSION.md`.
+  precision analysis.
 
 Known limitation: the UI has no authentication. It is meant for local demo
 use, and a deployment would put it behind the company's SSO.
@@ -108,7 +158,7 @@ use, and a deployment would put it behind the company's SSO.
 | Path | Contents |
 |---|---|
 | `config/` | Policies, policy dependencies, retention periods |
-| `data/` | Synthetic sample calls and recorded LLM fixtures |
+| `data/` | Synthetic sample calls; benchmark results and fixtures are generated locally and gitignored |
 | `src/auditor/` | The audit pipeline (ingest, rules, LLM funnel, ledger, resilience, re-audit) |
 | `src/synth/` | Seeded synthetic call generator and violation/noise injection |
 | `src/ui/` | The two web pages |
