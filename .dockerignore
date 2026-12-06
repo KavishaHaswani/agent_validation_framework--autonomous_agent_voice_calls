@@ -1,0 +1,16 @@
+.git
+.gitignore
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+data/cache
+data/audio
+data/benchmark
+data/fixtures
+tests/load/calls-*.jsonl

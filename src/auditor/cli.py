@@ -91,7 +91,8 @@ def _select_call_ids(
         selected = [
             str(row[0])
             for row in con.execute(
-                f"SELECT c.call_id FROM calls c WHERE 1=1{where} "
+                f"SELECT c.call_id FROM calls c JOIN ledger l USING(call_id) "
+                f"WHERE l.state IN ('RECEIVED','TRANSCRIBED'){where} "
                 "ORDER BY c.started_at, c.call_id",
                 params,
             ).fetchall()
