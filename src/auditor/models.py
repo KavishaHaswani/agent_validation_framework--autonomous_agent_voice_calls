@@ -44,6 +44,7 @@ class RuleDecision(str, Enum):
     CLEAR_PASS = "CLEAR_PASS"
     CLEAR_VIOLATION = "CLEAR_VIOLATION"
     UNCERTAIN = "UNCERTAIN"
+    UNPROVABLE = "UNPROVABLE"
 
 
 class PolicyType(str, Enum):
@@ -172,6 +173,7 @@ class VerdictResult(BaseModel):
     evidence_start: Optional[float] = None
     evidence_end: Optional[float] = None
     rule_decision: Optional[RuleDecision] = None
+    latency_ms: Optional[float] = None
     created_at: Optional[str] = None
 
 

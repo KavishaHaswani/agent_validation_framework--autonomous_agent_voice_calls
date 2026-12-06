@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS verdicts (
   model          TEXT NOT NULL,            -- 'rule-engine', an LLM id, or 'synthetic_ground_truth' (demo only)
   verdict        TEXT NOT NULL CHECK (verdict IN ('PASS','VIOLATION','UNPROVABLE','UNINTELLIGIBLE')),
   evidence       TEXT,
+  latency_ms     REAL,
   created_at     TEXT NOT NULL,
   PRIMARY KEY (call_id, policy_id, policy_version),
   FOREIGN KEY (policy_id, policy_version) REFERENCES policies(policy_id, version)
@@ -100,6 +101,40 @@ CREATE INDEX IF NOT EXISTS idx_ledger_state    ON ledger(state);
 CREATE INDEX IF NOT EXISTS idx_calls_started   ON calls(started_at);
 CREATE INDEX IF NOT EXISTS idx_verdicts_policy ON verdicts(policy_id, policy_version);
 CREATE INDEX IF NOT EXISTS idx_dlq_status      ON dlq_items(status);
+
+CREATE TABLE IF NOT EXISTS llm_cache (
+  key             TEXT PRIMARY KEY,
+  call_id         TEXT,
+  model           TEXT,
+  prompt_style    TEXT,
+  prompt_sha256   TEXT,
+  policy_ids_json TEXT,
+  versions_json   TEXT,
+  response_json   TEXT NOT NULL,
+  input_tokens    INTEGER NOT NULL DEFAULT 0,
+  output_tokens   INTEGER NOT NULL DEFAULT 0,
+  latency_ms      REAL NOT NULL DEFAULT 0,
+  hit_count       INTEGER NOT NULL DEFAULT 0,
+  created_at      TEXT NOT NULL,
+  last_used_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS llm_calls (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  key            TEXT,
+  call_id        TEXT,
+  model          TEXT,
+  prompt_style   TEXT,
+  scope          TEXT,
+  input_tokens   INTEGER NOT NULL DEFAULT 0,
+  output_tokens  INTEGER NOT NULL DEFAULT 0,
+  latency_ms     REAL NOT NULL DEFAULT 0,
+  cached         INTEGER NOT NULL DEFAULT 0,
+  error          TEXT,
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_llm_calls_model   ON llm_calls(model);
+CREATE INDEX IF NOT EXISTS idx_llm_calls_created ON llm_calls(created_at);
+CREATE INDEX IF NOT EXISTS idx_llm_cache_call    ON llm_cache(call_id);
 """
 
 
@@ -123,3 +158,4 @@ def init_schema(con: sqlite3.Connection) -> None:
     """Create tables and indexes if missing, and apply idempotent column migrations."""
     con.executescript(SCHEMA)
     _ensure_column(con, "policies", "params_json", "TEXT")
+    _ensure_column(con, "verdicts", "latency_ms", "REAL")

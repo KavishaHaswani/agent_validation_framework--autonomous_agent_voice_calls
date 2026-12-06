@@ -2,3 +2,15 @@ __pycache__/
 *.db*
 .pytest_cache/
 .venv/
+
+data/cache/
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Generated benchmark inputs, results, and replay fixtures
+data/benchmark/
+data/results/
+data/fixtures/
