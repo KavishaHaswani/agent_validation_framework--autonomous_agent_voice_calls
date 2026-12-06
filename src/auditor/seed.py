@@ -28,6 +28,7 @@ from pathlib import Path
 import yaml
 
 from .db import connect, init_schema
+from .ingest import ingest_call
 
 CONNECTED = {"connected", "completed"}
 NOT_CONNECTED = {"no_answer", "failed"}
@@ -166,42 +167,10 @@ def login_anomalies(con):
 
 
 # ------------------------------------------------------------------ synthetic JSONL
-def validate_record(rec):
-    """Ingest-stage validation. Returns an error code or None."""
-    md, turns = rec.get("metadata") or {}, rec.get("turns")
-    if not md.get("started_at"):
-        return "VALIDATION:missing_started_at"
-    if not isinstance(turns, list):
-        return "VALIDATION:missing_turns"
-    prev = 0.0
-    for t in turns:
-        if t.get("speaker") not in ("agent", "borrower"):
-            return "VALIDATION:unknown_speaker"
-        if not t["start"] < t["end"]:
-            return "VALIDATION:end_before_start"
-        if t["start"] < prev:
-            return "VALIDATION:out_of_order"
-        prev = t["end"]
-    return None
-
-
 def ingest_record(con, rec, source, ts):
     """Idempotent: re-delivery of the same call_id changes nothing. Returns 'new' | 'redelivery'."""
-    cid, md = rec["call_id"], rec.get("metadata") or {}
-    cur = con.execute("INSERT OR IGNORE INTO calls VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                      (cid, md.get("campaign_id"), md.get("bot_version"), md.get("started_at"), md.get("ended_at"), md.get("language"),
-                       md.get("due_date"), md.get("disposition"), md.get("recording_url"), None, None, None, source))
-    if cur.rowcount == 0:
-        return "redelivery"
-    err = validate_record(rec)
-    if err:
-        set_ledger(con, cid, "FAILED", err, ts)
-    elif not rec["turns"]:
-        set_ledger(con, cid, "UNAUDITABLE", "NO_CONTENT", ts)
-    else:
-        con.execute("INSERT INTO transcripts VALUES (?,?,?)", (cid, json.dumps(rec["turns"], ensure_ascii=False), ts))
-        set_ledger(con, cid, "RECEIVED", None, ts)
-    return "new"
+    res = ingest_call(con, rec, source=source, ts=ts)
+    return "redelivery" if res.status == "redelivery" else "new"
 
 
 def load_synthetic(con, folder, ts):
