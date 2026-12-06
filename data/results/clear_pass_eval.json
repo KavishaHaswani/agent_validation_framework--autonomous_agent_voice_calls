@@ -1,0 +1,50 @@
+{
+  "dataset": "data/sample/test.jsonl",
+  "calls_in_dataset": 63,
+  "evaluated_calls": 59,
+  "sampling_rate": 0.05,
+  "real_llm": {
+    "per_policy": {
+      "sampled_clear_passes": 91,
+      "sample_misses": 0,
+      "sample_miss_rate": 0.0
+    },
+    "grouped": {
+      "sampled_clear_passes": 91,
+      "sample_misses": 1,
+      "sample_miss_rate": 0.011
+    },
+    "all_in_one": {
+      "sampled_clear_passes": 91,
+      "sample_misses": 2,
+      "sample_miss_rate": 0.022
+    },
+    "aggregate": {
+      "sampled_clear_passes": 273,
+      "sample_misses": 3,
+      "sample_miss_rate": 0.011
+    }
+  },
+  "heuristic_offline_control": {
+    "per_policy": {
+      "sampled_clear_passes": 91,
+      "sample_misses": 6,
+      "sample_miss_rate": 0.0659
+    },
+    "grouped": {
+      "sampled_clear_passes": 91,
+      "sample_misses": 8,
+      "sample_miss_rate": 0.0879
+    },
+    "all_in_one": {
+      "sampled_clear_passes": 91,
+      "sample_misses": 13,
+      "sample_miss_rate": 0.1429
+    },
+    "aggregate": {
+      "sampled_clear_passes": 273,
+      "sample_misses": 27,
+      "sample_miss_rate": 0.0989
+    }
+  }
+}

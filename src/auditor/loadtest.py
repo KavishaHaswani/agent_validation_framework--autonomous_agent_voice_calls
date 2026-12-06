@@ -40,6 +40,8 @@ class LoadTestResult:
     ledger_total: int = 0
     ledger_terminal: int = 0
     reconciled: bool = False
+    pipeline_wall_s: float = 0.0
+    pipeline_throughput_per_s: float = 0.0
 
 
 async def run_load_test(
@@ -130,6 +132,7 @@ async def run_pipeline_smoke(
     bounded phase proves the same process can persist calls, survive injected
     LLM failures, replay the DLQ, and finish with a reconciled ledger.
     """
+    started = time.perf_counter()
     calls = generate_calls(max(0, int(n)), seed=seed)
     con = db.connect(":memory:")
     db.init_schema(con)
@@ -169,6 +172,7 @@ async def run_pipeline_smoke(
     recovered = con.execute(
         "SELECT COUNT(*) FROM dlq_items WHERE status = 'RECOVERED'"
     ).fetchone()[0]
+    wall = time.perf_counter() - started
     return {
         "pipeline_calls": len(ids),
         "dlq_size": int(dlq_size),
@@ -177,6 +181,8 @@ async def run_pipeline_smoke(
         "ledger_total": int(report["total_ledger"]),
         "ledger_terminal": int(report["terminal_count"]),
         "reconciled": bool(report["reconciled"]),
+        "pipeline_wall_s": round(wall, 3),
+        "pipeline_throughput_per_s": round(len(ids) / wall, 1) if wall else 0.0,
     }
 
 

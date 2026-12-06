@@ -1,0 +1,63 @@
+{
+  "run_date": "2026-12-06",
+  "provider": "AICredits gateway",
+  "base_url": "https://api.aicredits.in/v1",
+  "model": "openai/gpt-4.1-mini",
+  "temperature": 0,
+  "dataset": "data/sample/test.jsonl",
+  "calls_in_dataset": 63,
+  "evaluated_calls": 59,
+  "totals": {
+    "llm_calls": 221,
+    "input_tokens": 281963,
+    "output_tokens": 19283,
+    "total_tokens": 301246,
+    "weighted_avg_latency_ms": 1856.86,
+    "cost_usd_at_harness_pricing": 0.3027,
+    "cost_inr_equivalent": 14.04
+  },
+  "styles": {
+    "per_policy": {
+      "precision": 0.8542,
+      "recall": 0.9762,
+      "f1": 0.9111,
+      "exact_accuracy": 0.9831,
+      "tokens_per_call": 1910.95,
+      "llm_calls": 104,
+      "avg_latency_ms": 1680.9,
+      "cost_per_1k_calls_usd": 1.9019,
+      "extrapolated_cost_100k_usd": 190.19,
+      "sampled_clear_passes": 91,
+      "sample_misses": 0,
+      "sample_miss_rate": 0.0
+    },
+    "grouped": {
+      "precision": 0.8571,
+      "recall": 1.0,
+      "f1": 0.9231,
+      "exact_accuracy": 0.9852,
+      "tokens_per_call": 1384.93,
+      "llm_calls": 64,
+      "avg_latency_ms": 1877.49,
+      "cost_per_1k_calls_usd": 1.4464,
+      "extrapolated_cost_100k_usd": 144.64,
+      "sampled_clear_passes": 91,
+      "sample_misses": 1,
+      "sample_miss_rate": 0.011
+    },
+    "all_in_one": {
+      "precision": 0.8478,
+      "recall": 0.9286,
+      "f1": 0.8864,
+      "exact_accuracy": 0.9788,
+      "tokens_per_call": 1809.98,
+      "llm_calls": 53,
+      "avg_latency_ms": 2177.22,
+      "cost_per_1k_calls_usd": 1.7823,
+      "extrapolated_cost_100k_usd": 178.23,
+      "sampled_clear_passes": 91,
+      "sample_misses": 2,
+      "sample_miss_rate": 0.022
+    }
+  }
+}

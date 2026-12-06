@@ -72,42 +72,85 @@ LLM failure.
 ## 6. Empirical Benchmarks & Performance Metrics
 
 Environment: Linux container, Python 3.13.15, no GPU.
-- **Benchmark set:** `data/sample/test.jsonl` (63 labeled calls; 59
-  auditable/partial, 4 unauditable). For a larger set, generate one with
-  `PYTHONPATH=src python -m synth.benchmark --n 180` and pass
-  `--calls data/benchmark/bench.jsonl`.
-- **Real-model benchmark:** run
-  `PYTHONPATH=src python -m auditor.benchmark --client aicredits` (or use
-  `--client openai`, `anthropic`, or `gemini`). The harness writes precision,
-  recall, F1, exact-verdict accuracy, token usage, cost and latency to
-  `data/results/benchmark.json`. The raw JSON is committed with the measured
-  summary below.
 
-  Run date 2026-12-06. Provider: AICredits gateway
-  (`https://api.aicredits.in/v1`), model `openai/gpt-4.1-mini`, temperature 0.
-  221 LLM calls, 0 errors. Token usage: 281,963 input, 19,283 output.
-  Estimated provider cost: ₹14.04.
+**Benchmark set:** `data/sample/test.jsonl` (63 labeled calls; 59
+auditable/partial, 4 unauditable). The sample calls are synthetic and carry
+ground-truth policy labels used only by the benchmark harness.
 
-  | Prompt style | Precision | Recall | F1 | Exact verdict | Tokens/call | Avg LLM latency |
-  |---|---:|---:|---:|---:|---:|---:|
-  | `per_policy` | 0.854 | 0.976 | 0.911 | 0.983 | 1,910.9 | 1,680.9 ms |
-  | `grouped` | 0.857 | 1.000 | **0.923** | **0.985** | **1,384.9** | 1,877.5 ms |
-  | `all_in_one` | 0.848 | 0.929 | 0.886 | 0.979 | 1,810.0 | 2,177.2 ms |
+**Commands used:**
 
-  `grouped` won on F1, exact-verdict accuracy and token efficiency. Its
-  per-policy results were perfect for seven of eight policies; `pii_leak` had
-  5 true positives, 7 false positives and 0 false negatives (precision 0.417,
-  recall 1.000). Reducing those `pii_leak` false positives is the next quality
-  fix; the rule layer currently errs toward flagging ambiguous digit strings.
-- **100k stub load test:** 100,000 requests, concurrency 1,000, lognormal
-  latency around 1 s scaled by `time_scale=0.001`, 5% timeouts and 5% HTTP
-  429s. Result: 5.26 s wall, 19,030 req/s, 90,046 successes, 9,954 injected
-  errors, p50 25.1 ms, p95 42.4 ms, p99 460.5 ms. Run with
-  `PYTHONPATH=src python -m auditor.loadtest --n 100000 --concurrency 1000`.
+```bash
+make run
+PYTHONPATH=src python -m auditor.benchmark --client aicredits
+PYTHONPATH=src python -m auditor.benchmark --client heuristic \
+  --out data/results/benchmark_heuristic.json
+make loadtest
+```
 
-The load-test stub validates queue, ledger and worker behavior. Model accuracy
-is measured only by the real-provider benchmark; no offline mock numbers are
-claimed.
+### 6.1 Real-model prompt-style comparison
+
+Run date **2026-12-06**. Provider: **AICredits gateway**
+(`https://api.aicredits.in/v1`), model **`openai/gpt-4.1-mini`**, temperature 0.
+The run made **221 LLM calls with 0 errors** and used **281,963 input tokens +
+19,283 output tokens = 301,246 tokens**. Weighted average LLM latency was
+**1,856.9 ms**. Total measured provider cost was **$0.3027 at harness list
+pricing** (≈₹14.04 at the AICredits conversion used for this run).
+
+| Prompt style | Precision | Recall | F1 | Exact verdict | Tokens/call | LLM calls | Avg LLM latency | Cost / 1k calls | Extrapolated 100k cost |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `per_policy` | 0.854 | 0.976 | 0.911 | 0.983 | 1,910.9 | 104 | 1,680.9 ms | $1.9019 | $190.19 |
+| `grouped` | **0.857** | **1.000** | **0.923** | **0.985** | **1,384.9** | **64** | 1,877.5 ms | **$1.4464** | **$144.64** |
+| `all_in_one` | 0.848 | 0.929 | 0.886 | 0.979 | 1,810.0 | 53 | 2,177.2 ms | $1.7823 | $178.23 |
+
+`grouped` won on F1, exact-verdict accuracy and token efficiency. Its
+per-policy results were perfect for seven of eight policies; `pii_leak` had
+5 true positives, 7 false positives and 0 false negatives (precision 0.417,
+recall 1.000). Reducing those `pii_leak` false positives is the next quality
+fix; the rule layer currently errs toward flagging ambiguous digit strings.
+
+Raw results: `data/results/benchmark.json`. Compact measured summary:
+`data/results/real_llm_summary.json`.
+
+### 6.2 Clear-pass sampling miss rate
+
+At a 5% sample rate, 91 clear-pass segments were sampled per prompt style
+(273 total). A miss is a sampled clear pass that the LLM changed to
+`VIOLATION`; this measures whether the cheap rule layer is hiding real
+violations.
+
+| Prompt style | Sampled clear passes | Misses | Miss rate |
+|---|---:|---:|---:|
+| `per_policy` | 91 | 0 | 0.0% |
+| `grouped` | 91 | 1 | 1.1% |
+| `all_in_one` | 91 | 2 | 2.2% |
+| **Real-LLM aggregate** | **273** | **3** | **1.099%** |
+| Heuristic offline control | 273 | 27 | 9.89% |
+
+The offline heuristic is deliberately conservative; it is not a substitute for
+the real-model numbers. The real-LLM aggregate miss rate is **1.099%**.
+Details are in `data/results/clear_pass_eval.json`.
+
+### 6.3 Load tests
+
+**1,000-call run** (`--n 1000 --concurrency 100 --pipeline-n 1000`):
+
+- LLM-facing phase: 0.046 s wall, **21,892.6 req/s**, 894 successes and 106
+  injected errors, p50 **3.13 ms**, p95 **4.51 ms**, p99 **5.31 ms**.
+- Real-pipeline phase: 1,000 calls in 13.268 s (**75.4 calls/s**), 133 DLQ
+  items replayed and recovered, ledger 1,000/1,000 terminal, reconciliation
+  **true**.
+
+**100,000-call run** (`make loadtest`):
+
+- LLM-facing phase: 5.435 s wall, **18,399.3 req/s**, 89,986 successes and
+  10,014 injected errors (5% timeouts + 5% HTTP 429s), p50 **26.08 ms**, p95
+  **43.74 ms**, p99 **470.66 ms**.
+- Real-pipeline phase: 200 calls in 2.62 s (**76.3 calls/s**), 22 DLQ items
+  replayed and recovered, ledger 200/200 terminal, reconciliation **true**.
+
+The load-test stub validates queueing, worker concurrency, DLQ behavior and
+ledger reconciliation. Model accuracy is measured only by the real-provider
+benchmark above; no offline mock accuracy numbers are claimed.
 
 ## 7. Trade-Off Analysis & Scalability Limits
 - SQLite gives simplicity and reproducibility, but one writer at a time.

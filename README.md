@@ -7,29 +7,36 @@ ends in an accounted-for terminal state.
 ## Quick start
 
 ```bash
-cp .env.example .env
-# set OPENAI_API_KEY in .env
-PYTHONPATH=src python -m auditor.benchmark
+# Offline demo: seeds data/sample and audits it with the deterministic client.
+make run
+
+# Tests and local review UI.
+make test
+make ui          # http://localhost:8000
 ```
 
-This audits `data/sample/test.jsonl` with OpenAI and writes
-`data/results/benchmark.json`. No key? Use `--client heuristic` for the
-deterministic offline client.
+`make run` seeds `data/sample` automatically when the database has no calls.
+No provider key is required; the default `CLIENT=heuristic` is fully offline.
 
-Other commands:
+To use a real provider, copy `.env.example` to `.env`, set one key, and run:
 
-| Command | Purpose |
-|---|---|
-| `python -m pytest` | unit, edge-case, invariant and adversarial tests |
-| `PYTHONPATH=src python -m auditor.loadtest --n 100000 --concurrency 1000` | 100k synthetic requests with stubbed LLM latency and injected failures |
-| `PYTHONPATH=src python -m auditor.benchmark --client heuristic` | offline prompt-style comparison |
-| `PYTHONPATH=src python -m auditor.cache --db data/cache/llm.sqlite` | cache and latency stats |
-| `PYTHONPATH=src python -m synth.benchmark --n 180` | generate a larger benchmark set |
+```bash
+make run CLIENT=aicredits
+# or: make run CLIENT=openai
+```
 
+Docker:
+
+```bash
+docker build -t compliance-auditor .
+docker run --rm compliance-auditor                 # same as make run
+docker run --rm -p 8000:8000 compliance-auditor ui # review UI on :8000
+```
 
 ## Execution flow
+
 ```
-transcript + metadata 
+transcript + metadata
 -> ingest (ledger: RECEIVED)
 -> ASR-signal check (coverage, language, gibberish)
 -> UNAUDITABLE / PARTIAL -> human review queue
@@ -41,6 +48,7 @@ reconciliation job: ledger count == terminal-state count
 ```
 
 ## Assumptions
+
 - The auditor receives completed transcripts (list of turns: speaker, text,
   start/end time) plus metadata from the platform. ASR is out of scope.
 - Domain: loan-collections calls. Policies are config, so other domains can
@@ -50,14 +58,13 @@ reconciliation job: ledger count == terminal-state count
 ## LLM clients and benchmark
 
 The auditor reads provider keys from the process environment. For local runs,
-copy `.env.example` to `.env` and fill in `OPENAI_API_KEY`; `benchmark.py`
-loads it automatically.
+copy `.env.example` to `.env` and fill in one key.
 
-- `openai` - default. OpenAI chat-completions API, strict JSON schema.
+- `openai` - OpenAI chat-completions API, strict JSON schema.
 - `anthropic` - pinned `claude-3-5-haiku-20241022`, temperature 0, JSON-only.
 - `gemini` - Gemini's OpenAI-compatible endpoint.
 - `heuristic` - deterministic offline client, no key.
-- `replay` - replays fixtures you generate with `--record-fixtures`.
+- `replay` - replays fixtures generated with `--record-fixtures`.
 - `stub` - load-test client with configurable latency, timeouts and HTTP 429s.
 
 ```bash
@@ -74,7 +81,7 @@ Defaults:
 Useful variants:
 
 ```bash
-# cheapest OpenAI model
+# Cheapest OpenAI model
 PYTHONPATH=src python -m auditor.benchmark --model gpt-4.1-nano
 
 # Gemini
@@ -83,10 +90,10 @@ PYTHONPATH=src python -m auditor.benchmark --client gemini
 # AICredits (OpenAI-compatible gateway, INR wallet)
 PYTHONPATH=src python -m auditor.benchmark --client aicredits
 
-# offline, no key
+# Offline prompt-style comparison
 PYTHONPATH=src python -m auditor.benchmark --client heuristic
 
-# larger generated benchmark set (gitignored)
+# Larger generated benchmark set (gitignored)
 PYTHONPATH=src python -m synth.benchmark --n 180
 PYTHONPATH=src python -m auditor.benchmark --calls data/benchmark/bench.jsonl
 ```
@@ -114,7 +121,20 @@ Cost is computed from actual token usage using `PRICING_BY_MODEL` in
 `src/auditor/benchmark.py`. Override with `--pricing-input` and
 `--pricing-output` if your contract differs.
 
+## Load testing
+
+```bash
+make loadtest
+# or explicitly:
+PYTHONPATH=src python -m auditor.loadtest --n 100000 --concurrency 1000
+```
+
+The 100k phase measures provider-facing async concurrency, throughput and
+p50/p95/p99 latency. A bounded real-pipeline phase then exercises ingestion,
+audit workers, DLQ replay/recovery, and final ledger reconciliation.
+
 ## Failure & recovery
+
 | What fails | What happens |
 |---|---|
 | Worker or queue crashes | On restart, every call not in a terminal state is re-enqueued from the ledger. Verdict writes and ledger updates share one transaction, so a call is never half-audited. |
@@ -128,13 +148,17 @@ a batch. It re-enqueues calls stuck in a non-terminal state past a timeout (10
 min) and asserts ledger count equals terminal-state count.
 
 ## Re-audit
+
+```bash
 make reaudit ARGS="--policy no_threats --since 2026-11-01 --until 2026-11-30 --dry-run"
+```
+
 Options: `--policy` (repeatable), `--since/--until` (call start time),
 `--no-dependents`, `--dry-run` (prints affected calls and estimated LLM calls),
 `--rate-limit N`. Dependents of a changed policy are included by default.
-Web UI: `make ui` then open http://localhost:8000
 
 ## Web UI
+
 Start it with `make ui`, then open http://localhost:8000. In Docker, publish
 the port: `docker run -p 8000:8000 <image> ui`. Both pages call the same
 functions as the CLI, so behavior is identical.
@@ -162,6 +186,7 @@ Known limitation: the UI has no authentication. It is meant for local demo
 use, and a deployment would put it behind the company's SSO.
 
 ## Repository map
+
 | Path | Contents |
 |---|---|
 | `config/` | Policies, policy dependencies, retention periods |
@@ -170,9 +195,6 @@ use, and a deployment would put it behind the company's SSO.
 | `src/synth/` | Seeded synthetic call generator and violation/noise injection |
 | `src/ui/` | The two web pages |
 | `tests/` | Unit, invariant, adversarial, load, and UI tests |
+| `Dockerfile` | Pinned Python image and default `make run` entrypoint |
 
 A file-by-file description is in [`docs/STRUCTURE.md`](docs/STRUCTURE.md).
-
-## Layout
-See `SUBMISSION.md` section 4 and the tree in this repo. Config is in
-`config/`, code in `src/auditor/`, synthetic data in `src/synth/`.
