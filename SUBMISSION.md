@@ -2,7 +2,7 @@
 **Candidate Name:** Kavisha Haswani  
 **Institution & Roll Identifier:** Vellore Institute of Technology, Vellore - 23BCE0660  
 **GitHub Repository Link:** [[URL](https://github.com/KavishaHaswani)]  
-**Target Commit Hash:** [SHA]
+**Target Commit Hash:** dc353f2
 
 ## 1. Problem Definition
 Yubi's collections voice agents make about 100,000 calls/day. I built an
