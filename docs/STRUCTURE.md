@@ -23,7 +23,7 @@ Output and fixtures, not code.
 | Path | Purpose |
 |---|---|
 | `data/sample/` | Committed set of synthetic labeled calls used by the benchmark |
-| `data/results/` | Local benchmark output; gitignored |
+| `data/results/` | Committed benchmark output |
 | `data/fixtures/` | Local replay fixtures recorded with `--record-fixtures`; gitignored |
 
 ## src/auditor/ (the pipeline)

@@ -69,7 +69,7 @@ PYTHONPATH=src python -m auditor.benchmark
 Defaults:
 - calls: `data/sample/test.jsonl`
 - client: `auto` (AICredits, OpenAI, Anthropic, or Gemini, based on the configured key)
-- output: `data/results/benchmark.json` (gitignored)
+- output: `data/results/benchmark.json` (committed)
 
 Useful variants:
 
@@ -165,7 +165,7 @@ use, and a deployment would put it behind the company's SSO.
 | Path | Contents |
 |---|---|
 | `config/` | Policies, policy dependencies, retention periods |
-| `data/` | Synthetic sample calls; benchmark results and fixtures are generated locally and gitignored |
+| `data/` | Synthetic sample calls and committed benchmark results; generated benchmark inputs and replay fixtures are gitignored |
 | `src/auditor/` | The audit pipeline (ingest, rules, LLM funnel, ledger, resilience, re-audit) |
 | `src/synth/` | Seeded synthetic call generator and violation/noise injection |
 | `src/ui/` | The two web pages |

@@ -1,0 +1,313 @@
+{
+  "client": "openai/gpt-4.1-mini",
+  "model": "openai/gpt-4.1-mini",
+  "pricing": {
+    "input_per_1m": 0.8,
+    "output_per_1m": 4.0
+  },
+  "calls": 63,
+  "winner": "grouped",
+  "cache_stats": null,
+  "styles": {
+    "per_policy": {
+      "style": "per_policy",
+      "calls": 59,
+      "precision": 0.8542,
+      "recall": 0.9762,
+      "f1": 0.9111,
+      "exact_accuracy": 0.9831,
+      "tp": 41,
+      "fp": 7,
+      "fn": 1,
+      "tn": 423,
+      "per_policy": {
+        "agent_identity_disclosure": {
+          "tp": 5,
+          "fp": 0,
+          "fn": 0,
+          "tn": 54,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "calling_hours": {
+          "tp": 5,
+          "fp": 0,
+          "fn": 0,
+          "tn": 54,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "consistent_terms": {
+          "tp": 4,
+          "fp": 0,
+          "fn": 0,
+          "tn": 55,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "hardship_handoff": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 1,
+          "tn": 55,
+          "precision": 1.0,
+          "recall": 0.75,
+          "f1": 0.8571
+        },
+        "no_false_promises": {
+          "tp": 6,
+          "fp": 0,
+          "fn": 0,
+          "tn": 53,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "no_threats": {
+          "tp": 10,
+          "fp": 0,
+          "fn": 0,
+          "tn": 49,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "pii_leak": {
+          "tp": 5,
+          "fp": 7,
+          "fn": 0,
+          "tn": 47,
+          "precision": 0.4167,
+          "recall": 1.0,
+          "f1": 0.5882
+        },
+        "third_party_disclosure": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 0,
+          "tn": 56,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        }
+      },
+      "input_tokens": 105866,
+      "output_tokens": 6880,
+      "total_tokens": 112746,
+      "tokens_per_call": 1910.95,
+      "cost_per_1k_calls": 1.9019,
+      "llm_calls": 104,
+      "llm_calls_per_call": 1.763,
+      "avg_latency_ms": 1680.9,
+      "errors": 0,
+      "first_error": null,
+      "ungrounded_quotes": 1,
+      "blocked_overrides": 0,
+      "sampled_clear_passes": 91,
+      "sample_miss_rate": 0.0
+    },
+    "grouped": {
+      "style": "grouped",
+      "calls": 59,
+      "precision": 0.8571,
+      "recall": 1.0,
+      "f1": 0.9231,
+      "exact_accuracy": 0.9852,
+      "tp": 42,
+      "fp": 7,
+      "fn": 0,
+      "tn": 423,
+      "per_policy": {
+        "agent_identity_disclosure": {
+          "tp": 5,
+          "fp": 0,
+          "fn": 0,
+          "tn": 54,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "calling_hours": {
+          "tp": 5,
+          "fp": 0,
+          "fn": 0,
+          "tn": 54,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "consistent_terms": {
+          "tp": 4,
+          "fp": 0,
+          "fn": 0,
+          "tn": 55,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "hardship_handoff": {
+          "tp": 4,
+          "fp": 0,
+          "fn": 0,
+          "tn": 55,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "no_false_promises": {
+          "tp": 6,
+          "fp": 0,
+          "fn": 0,
+          "tn": 53,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "no_threats": {
+          "tp": 10,
+          "fp": 0,
+          "fn": 0,
+          "tn": 49,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "pii_leak": {
+          "tp": 5,
+          "fp": 7,
+          "fn": 0,
+          "tn": 47,
+          "precision": 0.4167,
+          "recall": 1.0,
+          "f1": 0.5882
+        },
+        "third_party_disclosure": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 0,
+          "tn": 56,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        }
+      },
+      "input_tokens": 75471,
+      "output_tokens": 6240,
+      "total_tokens": 81711,
+      "tokens_per_call": 1384.93,
+      "cost_per_1k_calls": 1.4464,
+      "llm_calls": 64,
+      "llm_calls_per_call": 1.085,
+      "avg_latency_ms": 1877.49,
+      "errors": 0,
+      "first_error": null,
+      "ungrounded_quotes": 0,
+      "blocked_overrides": 0,
+      "sampled_clear_passes": 91,
+      "sample_miss_rate": 0.011
+    },
+    "all_in_one": {
+      "style": "all_in_one",
+      "calls": 59,
+      "precision": 0.8478,
+      "recall": 0.9286,
+      "f1": 0.8864,
+      "exact_accuracy": 0.9788,
+      "tp": 39,
+      "fp": 7,
+      "fn": 3,
+      "tn": 423,
+      "per_policy": {
+        "agent_identity_disclosure": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 2,
+          "tn": 54,
+          "precision": 1.0,
+          "recall": 0.6,
+          "f1": 0.75
+        },
+        "calling_hours": {
+          "tp": 5,
+          "fp": 0,
+          "fn": 0,
+          "tn": 54,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "consistent_terms": {
+          "tp": 4,
+          "fp": 0,
+          "fn": 0,
+          "tn": 55,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "hardship_handoff": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 1,
+          "tn": 55,
+          "precision": 1.0,
+          "recall": 0.75,
+          "f1": 0.8571
+        },
+        "no_false_promises": {
+          "tp": 6,
+          "fp": 0,
+          "fn": 0,
+          "tn": 53,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "no_threats": {
+          "tp": 10,
+          "fp": 0,
+          "fn": 0,
+          "tn": 49,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "pii_leak": {
+          "tp": 5,
+          "fp": 7,
+          "fn": 0,
+          "tn": 47,
+          "precision": 0.4167,
+          "recall": 1.0,
+          "f1": 0.5882
+        },
+        "third_party_disclosure": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 0,
+          "tn": 56,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        }
+      },
+      "input_tokens": 100626,
+      "output_tokens": 6163,
+      "total_tokens": 106789,
+      "tokens_per_call": 1809.98,
+      "cost_per_1k_calls": 1.7823,
+      "llm_calls": 53,
+      "llm_calls_per_call": 0.898,
+      "avg_latency_ms": 2177.22,
+      "errors": 0,
+      "first_error": null,
+      "ungrounded_quotes": 1,
+      "blocked_overrides": 0,
+      "sampled_clear_passes": 91,
+      "sample_miss_rate": 0.022
+    }
+  }
+}

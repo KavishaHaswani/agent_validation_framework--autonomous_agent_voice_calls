@@ -80,8 +80,8 @@ Environment: Linux container, Python 3.13.15, no GPU.
   `PYTHONPATH=src python -m auditor.benchmark --client aicredits` (or use
   `--client openai`, `anthropic`, or `gemini`). The harness writes precision,
   recall, F1, exact-verdict accuracy, token usage, cost and latency to
-  `data/results/benchmark.json` (gitignored). The raw JSON is not committed;
-  the measured summary is below.
+  `data/results/benchmark.json`. The raw JSON is committed with the measured
+  summary below.
 
   Run date 2026-12-06. Provider: AICredits gateway
   (`https://api.aicredits.in/v1`), model `openai/gpt-4.1-mini`, temperature 0.
@@ -135,6 +135,6 @@ ASR scope and transcript availability: Claude initially suggested building anoth
 
 LLM client and funnel: Claude initially proposed a single verdict per request. I required a multi-verdict result for grouped and all-in-one prompts, deterministic replay keys covering call/prompt hash, policy IDs, version and model, and a hard invariant that a layer-1 violation cannot be overridden. The final funnel also verifies every evidence quote against the transcript and downgrades ungrounded violations.
 
-Benchmark honesty: I removed the mock-generated benchmark table and fixtures. The repo ships the harness, sample data, and one real-provider summary; raw outputs are generated locally with a configured provider key and written to `data/results/benchmark.json`, which is gitignored.
+Benchmark honesty: I removed the mock-generated benchmark table and fixtures. The repo ships the harness, sample data, one real-provider summary, and the committed `data/results/benchmark.json`; generated benchmark inputs and replay fixtures remain gitignored.
 
 Provider choice and cache: Claude initially kept the client Anthropic-only. I required a provider-agnostic OpenAI-compatible client so a cheaper Gemini, OpenAI, or AICredits model could be selected, plus a persistent SQLite cache and latency telemetry. The benchmark now supports OpenAI, Anthropic, Gemini, and AICredits, records latency per verdict, and exposes cache hit rate plus p50/p95/p99 latency.

@@ -10,7 +10,6 @@ data/cache/
 .env.*
 !.env.example
 
-# Generated benchmark inputs, results, and replay fixtures
+# Generated benchmark inputs and replay fixtures
 data/benchmark/
-data/results/
 data/fixtures/
