@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS policies (
   type        TEXT NOT NULL CHECK (type IN ('local','call','metadata')),   -- extra
   text        TEXT NOT NULL,
   active_from TEXT NOT NULL,
+  params_json TEXT,
   PRIMARY KEY (policy_id, version)
 );
 CREATE TABLE IF NOT EXISTS policy_deps (
@@ -78,6 +79,16 @@ CREATE TABLE IF NOT EXISTS reaudit_jobs (
   done        INTEGER NOT NULL DEFAULT 0,
   total       INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS dlq_items (
+  call_id         TEXT PRIMARY KEY REFERENCES calls(call_id),
+  attempt_count   INTEGER NOT NULL DEFAULT 0,
+  replay_count    INTEGER NOT NULL DEFAULT 0,
+  first_failed_at TEXT NOT NULL,
+  last_failed_at  TEXT NOT NULL,
+  last_error      TEXT,
+  next_retry_at   TEXT,
+  status          TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','AGED_REVIEW','RECOVERED'))
+);
 CREATE TABLE IF NOT EXISTS agents (          -- extra: from agent_roster.csv
   agent_id TEXT PRIMARY KEY, first_name TEXT, last_name TEXT, office_location TEXT, org_id TEXT
 );
@@ -88,15 +99,27 @@ CREATE TABLE IF NOT EXISTS agent_logins (    -- extra: from disposition_summary.
 CREATE INDEX IF NOT EXISTS idx_ledger_state    ON ledger(state);
 CREATE INDEX IF NOT EXISTS idx_calls_started   ON calls(started_at);
 CREATE INDEX IF NOT EXISTS idx_verdicts_policy ON verdicts(policy_id, policy_version);
+CREATE INDEX IF NOT EXISTS idx_dlq_status      ON dlq_items(status);
 """
 
 
-def connect(path: str) -> sqlite3.Connection:
-    con = sqlite3.connect(path)
+def connect(path: str, timeout: float = 30.0) -> sqlite3.Connection:
+    """Open a SQLite connection configured for WAL mode and concurrent readers/writers."""
+    con = sqlite3.connect(path, timeout=timeout)
     con.execute("PRAGMA foreign_keys = ON")
     con.execute("PRAGMA journal_mode = WAL")
+    con.execute("PRAGMA busy_timeout = 10000")
+    con.execute("PRAGMA synchronous = NORMAL")
     return con
 
 
+def _ensure_column(con: sqlite3.Connection, table: str, column: str, ddl_type: str) -> None:
+    cols = {row[1] for row in con.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}")
+
+
 def init_schema(con: sqlite3.Connection) -> None:
+    """Create tables and indexes if missing, and apply idempotent column migrations."""
     con.executescript(SCHEMA)
+    _ensure_column(con, "policies", "params_json", "TEXT")

@@ -1,0 +1,46 @@
+# Retention policy configuration for `purge` (`src/auditor/purge.py`).
+# Note: These values are illustrative operational defaults; confirm final
+# retention windows and legal holds with Yubi's compliance/legal team.
+
+defaults:
+  # Raw transcript turns (PII-bearing conversation text)
+  transcripts_days: 90
+  # Audit verdicts and evidence metadata (kept longer for compliance audit trail)
+  verdicts_days: 365
+  # Flagged calls (violations, partial/unauditable, failed, or escalated items)
+  flagged_calls_days: 730
+  # Never purge transcripts or verdicts while a review item is still OPEN
+  hold_while_review_open: true
+  # Never auto-delete calls that are still pending or unresolved in the DLQ
+  hold_dlq_unresolved: true
+
+# Criteria that classify a call as "flagged" (subject to flagged_calls_days)
+flagged_criteria:
+  ledger_states:
+    - PARTIAL
+    - UNAUDITABLE
+    - FAILED
+  verdict_values:
+    - VIOLATION
+    - UNPROVABLE
+    - UNINTELLIGIBLE
+  review_decisions:
+    - CONFIRM_VIOLATION
+    - ESCALATE
+
+# Per-policy overrides: take precedence over `defaults` for matching policy verdicts
+# (and extend transcript retention if a policy requires longer raw-text preservation).
+policy_overrides:
+  no_threats:
+    verdicts_days: 1095
+    transcripts_days: 180
+  pii_leak:
+    # Minimize raw transcript exposure while keeping verdict audit trail longer
+    transcripts_days: 30
+    verdicts_days: 730
+
+# Explicit legal holds: exempt matching calls/campaigns/orgs from purge entirely
+legal_holds:
+  call_ids: []
+  campaign_ids: []
+  org_ids: []

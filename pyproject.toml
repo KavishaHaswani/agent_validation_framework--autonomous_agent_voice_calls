@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-validation-framework"
+version = "0.1.0"
+description = "Passive post-call compliance auditor for outbound loan-collection voice agents"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=2.17.0",
+    "fastapi>=0.165.2",
+    "httpx>=0.29.0",
+    "Jinja2>=3.1.6",
+    "pydantic>=2.14.4",
+    "python-multipart>=0.0.34",
+    "PyYAML>=6.0.4",
+    "uvicorn>=0.55.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+auditor = "auditor.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["auditor*", "synth*", "ui*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"

@@ -60,8 +60,11 @@ def set_ledger(con, call_id, state, reason, ts):
 def load_policies(con, pol_path, dep_path, ts):
     cfg = yaml.safe_load(Path(pol_path).read_text())["policies"]
     for p in cfg:
-        con.execute("INSERT OR IGNORE INTO policies VALUES (?,?,?,?,?)",
-                    (p["id"], int(p["version"]), p["type"], " ".join(p["text"].split()), str(p["active_from"])))
+        params_json = json.dumps(p["params"], sort_keys=True) if p.get("params") else None
+        con.execute(
+            "INSERT OR IGNORE INTO policies (policy_id, version, type, text, active_from, params_json) VALUES (?,?,?,?,?,?)",
+            (p["id"], int(p["version"]), p["type"], " ".join(p["text"].split()), str(p["active_from"]), params_json),
+        )
     deps = yaml.safe_load(Path(dep_path).read_text()).get("dependencies", [])
     graph = {}
     for d in deps:
