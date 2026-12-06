@@ -101,8 +101,7 @@ claimed.
   defaults. Real values need Yubi's compliance input.
 
 ## 8. AI Assistance Audit Log
-
-Tools used: Claude
+Tools used: Claude, Antigravity, OpenHands
 Prompt strategy: Claude initially prescribed one LLM call per policy. I challenged the unverified assumption about cost, latency and policy interactions. The design was changed to compare per-policy, grouped and all-in-one prompts empirically.
 
 Policy dependencies: Claude proposed a single depends_on field. I identified that policies can have multiple dependencies. This led to a separate many-to-many dependency table, transitive invalidation and cycle detection.

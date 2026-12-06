@@ -1,254 +1,60 @@
-"""Per-turn ASR quality checks, gibberish detection, coverage, and masking.
-
-The auditor never trusts a transcript blindly.  Every turn is checked against
-the ASR thresholds in ``config/policies.yaml`` and a deterministic gibberish
-heuristic.  Turns that fail are marked inaudible, coverage is computed from the
-audible share of the call, and the call is classified as AUDITABLE, PARTIAL or
-UNAUDITABLE.  No LLM is involved.
-"""
+"""ASR signal gate: per-turn quality checks, gibberish heuristic, coverage, and audibility."""
 from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from dataclasses import dataclass, field
-from functools import lru_cache
+from enum import Enum
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
 import yaml
 
-# ------------------------------------------------------------------ constants
-AUDITABLE = "AUDITABLE"
-PARTIAL = "PARTIAL"
-UNAUDITABLE = "UNAUDITABLE"
-
-LOW_CONFIDENCE = "LOW_CONFIDENCE"
-GIBBERISH = "GIBBERISH"
-UNSUPPORTED_LANGUAGE = "UNSUPPORTED_LANGUAGE"
-NO_CONTENT = "NO_CONTENT"
-
-_REASON_PRIORITY = (UNSUPPORTED_LANGUAGE, GIBBERISH, LOW_CONFIDENCE)
+from .models import LedgerState, ReviewReason, Turn
 
 DEFAULT_POLICIES_PATH = Path(__file__).resolve().parents[2] / "config" / "policies.yaml"
 
-DEFAULT_SUPPORTED_LANGUAGES = ("en", "hi")
-DEFAULT_GARBLE_MARKERS = (
-    "[inaudible]",
-    "[crosstalk]",
-    "[unintelligible]",
-    "...",
-)
-
-# ------------------------------------------------------------------ word lists
-# Function words.  A coherent sentence contains several of these; a random
-# content-word salad contains almost none.
-_STOPWORDS = frozenset(
-    """
-    a an the is are was were am be been being to of in on at by for with from
-    and or but if then so as that this these those it its i you he she we they
-    me him her us them my your his their our mine yours do does did have has had
-    will would can could should shall may might must not no yes okay ok please
-    thanks thank hello hi bye goodbye what when where who why how which there
-    here now just also very really about into over under again more most some
-    any all each every other such only own same than too s t don doesn isn aren
-    wasn weren won wouldn couldn shouldn ll re ve d m because while although
-    though since until unless whether either neither nor yet
-    """.split()
-)
-
-# Romanised Hindi/Tamil function words used by the synthetic generator.
-_HI_STOPWORDS = frozenset(
-    """
-    hai hoon ho hoga hui hu ka ki ke ko se mein main aap aapka aapki aapko kya
-    nahi na toh to aur bhi yeh ye woh wo kar karna karenge kiya kijiye raha rahi
-    rahe par tak liye kuch ek jo is us apna apni sab koi mat phir ji haan
-    dijiye bhej bharenge bharna lagega milega samajh bilkul theek dhanyavaad
-    namaste boliye kyun aisa baat karein rahi hoon mujhe yaad raha dunga dungi
-    kaise tareeka dobara bata ek baar phir se confirm loon ki tak
-    """.split()
-)
-
-# Common English words.  Used only to decide whether a token sequence is made
-# of dictionary words (word salad) or contains names/domain terms we cannot
-# judge.  The synthetic gibberish vocabulary is included deliberately.
-_COMMON_WORDS = frozenset(
-    """
-    table river market blue quickly seven garden window paper under bring yellow
-    because little music engine simple cloud orange answer dinner bridge school
-    happy number forest metal silver winter friend ocean thought carry moment
-    paint stone travel mirror coffee season planet signal button castle dozen
-    anchor velvet harvest lantern shadow
-    time year people way day man thing woman life child world school state family
-    student group country problem hand part place case week company system
-    program question work government number night point home water room mother
-    area money story fact month lot right study book eye job word business issue
-    side kind head house service friend father power hour game line end member
-    law car city community name president team minute idea kid body information
-    back parent face others level office door health person art war history
-    party result change morning reason research girl guy moment air teacher
-    force education foot boy age policy process music market sense nation plan
-    college interest death experience effect use class control care field
-    development role effort rate heart drug show leader light voice wife police
-    mind price report decision son view relationship town road arm difference
-    value building action model season society tax director position player
-    record paper space ground form event official matter center couple site
-    project activity star table need court oil situation cost industry figure
-    street image phone data picture practice piece land product doctor wall
-    patient worker news test movie north love support technology step baby
-    computer type attention draw film tree source organization hair century
-    evidence window culture chance brother energy period course summer plant
-    opportunity term letter condition choice rule daughter administration south
-    husband congress floor campaign material population economy hospital church
-    close thousand risk current fire future wrong involve defense anyone increase
-    security bank myself certainly west sport board subject officer private rest
-    behavior deal performance fight throw top quickly past goal second bed order
-    author fill represent focus foreign drop blood upon agency push nature color
-    recently store reduce sound note fine near movement page enter share common
-    poor natural race concern series significant similar hot language usually
-    response dead rise animal factor decade article shoot east save seven artist
-    away scene stock career despite central eight thus treatment beyond happy
-    exactly protect approach lie size dog fund serious occur media ready sign
-    thought list individual simple quality pressure accept answer hard resource
-    identify left meeting determine prepare disease whatever success argue cup
-    particularly amount ability staff recognize indicate character growth loss
-    degree wonder attack herself region television box training pretty trade deal
-    election everybody physical lay general feeling standard bill message fail
-    outside arrive analysis benefit sex forward lawyer present section
-    environmental glass skill sister professor operation financial crime stage ok
-    compare authority miss design sort act ten knowledge gun station blue state
-    strategy clearly discuss indeed force truth song example democratic check
-    environment leg dark various rather laugh guess executive set study prove
-    hang entire rock forget claim remove manager enjoy network legal religious
-    cold final main science green memory card above seat cell establish nice
-    trial expert spring firm radio visit management avoid imagine tonight baby
-    huge ball finish yourself theory impact respond statement maintain charge
-    popular traditional onto reveal direction weapon employee cultural contain
-    peace pain apply measure wide shake fly interview manage chair fish
-    particular camera structure politics perform bit weight suddenly discover
-    candidate production treat trip evening affect inside conference unit best
-    style adult worry range mention deep edge specific writer trouble necessary
-    throughout challenge fear shoulder institution middle sea dream bar beautiful
-    property instead improve stuff detail method sign somebody magazine hotel
-    soldier reflect heavy sexual bag heat marriage tough sing surface purpose
-    exist pattern whom skin agent owner machine gas ahead generation commercial
-    address cancer item reality coach yard beat violence total tend investment
-    discussion finger garden notice collection modern task partner positive
-    civil kitchen consumer shot budget wish painting scientist safe agreement
-    capital mouth nor victim newspaper responsibility smile attorney score
-    account interesting audience rich dinner vote western relate travel debate
-    prevent citizen majority none front born admit senior assume wind key
-    professional mission fast alone customer suffer speech successful option
-    participant southern fresh eventually forest video global reform access
-    restaurant judge publish relation release bird opinion credit critical corner
-    concerned recall version stare safety effective neighborhood original troop
-    income directly hurt species immediately track basic strike sky freedom
-    absolutely plane nobody achieve object attitude labor refer concept client
-    powerful perfect nine therefore conduct announce conversation examine touch
-    please attend completely variety sleep turn involved investigation nuclear
-    researcher press conflict spirit replace British encourage argument camp
-    brain feature afternoon weekend dozen possibility along insurance department
-    battle beginning date generally African very sorry crisis complete fan stick
-    define easily through hole element vision status normal Chinese ship solution
-    stone slowly scale university introduce driver attempt park spot lack ice
-    boat drink sun distance wood handle truck mountain survey supposed tradition
-    winter village Soviet refuse sales roll communication run screen gain resident
-    hide gold club future farm potential European presence independent district
-    shape reader contract crowd Christian express apartment willing strength
-    previous band obviously horse interested target prison ride guard terms
-    demand reporter deliver text input share tool wild vehicle observe flight
-    facility understanding average emerge advantage quick leadership earn pound
-    basis bright operate guest sample contribute tiny block protection settle
-    feed collect additional highly identity title mostly lesson faith river
-    promote living count unless marry tomorrow technique path ear shop folk
-    principle survive lift border competition jump gather limit fit cry equipment
-    worth associate critic warm aspect insist failure annual French Christmas
-    comment responsible affair procedure regular spread chairman baseball soft
-    ignore egg measure belief demonstrate anybody murder gift religion review
-    editor engagement coffee document speed cross influence anyway threaten
-    commit female youth wave move afraid quarter background native broad
-    wonderful deny apparently slightly reaction twice suit perspective growing
-    blow construction intelligence destroy cook connection burn shoe grade
-    context committee hey mistake location clothes Indian quiet dress promise
-    aware neighbor function bone active extend chief combine wine below cool
-    voter mean demand learning bus hell dangerous remind moral United category
-    relatively victory academic internet healthy negative following historical
-    medicine tour depend photo finding grab direct classroom contact justice
-    participate daily fair pair famous exercise knee flower tape hire familiar
-    appropriate supply fully cut actor birth search tie democracy eastern primary
-    yesterday circle device progress bottom island exchange clean studio train
-    lady colleague organization ought afford agent
-    """.split()
-)
-
-_DICTIONARY = _STOPWORDS | _HI_STOPWORDS | _COMMON_WORDS
-
-# A handful of coherent English bigrams.  Random word salad rarely forms one.
-_COMMON_BIGRAMS = frozenset(
+# Common English and romanized Hindi function/domain tokens expected in coherent speech.
+COHERENT_FUNCTION_WORDS = frozenset(
     {
-        ("is", "a"),
-        ("is", "the"),
-        ("is", "not"),
-        ("are", "the"),
-        ("are", "you"),
-        ("of", "the"),
-        ("of", "your"),
-        ("to", "the"),
-        ("to", "your"),
-        ("in", "the"),
-        ("on", "the"),
-        ("at", "the"),
-        ("for", "the"),
-        ("with", "the"),
-        ("from", "the"),
-        ("and", "the"),
-        ("that", "is"),
-        ("this", "is"),
-        ("it", "is"),
-        ("i", "am"),
-        ("i", "can"),
-        ("i", "will"),
-        ("you", "can"),
-        ("you", "will"),
-        ("you", "are"),
-        ("we", "will"),
-        ("we", "can"),
-        ("can", "you"),
-        ("do", "you"),
-        ("will", "be"),
-        ("will", "not"),
-        ("not", "be"),
-        ("have", "to"),
-        ("need", "to"),
-        ("want", "to"),
-        ("going", "to"),
-        ("would", "you"),
-        ("could", "you"),
-        ("please", "confirm"),
-        ("thank", "you"),
-        ("no", "problem"),
-        ("how", "are"),
-        ("what", "is"),
-        ("why", "did"),
-        ("when", "can"),
+        # English function words & conversational fillers
+        "i", "me", "my", "we", "our", "you", "your", "he", "him", "his", "she", "her",
+        "it", "its", "they", "them", "their", "this", "that", "these", "those",
+        "a", "an", "the", "and", "or", "but", "if", "so", "as", "at", "by", "for",
+        "from", "in", "into", "of", "on", "to", "with", "about", "after", "before",
+        "is", "am", "are", "was", "were", "be", "been", "being",
+        "have", "has", "had", "do", "does", "did",
+        "will", "would", "shall", "should", "can", "could", "may", "might", "must",
+        "not", "no", "yes", "ok", "okay", "sure", "please", "thank", "thanks",
+        "hello", "hi", "sorry", "who", "what", "when", "where", "why", "how",
+        "all", "any", "some", "more", "now", "today", "there", "here",
+        # Romanized Hindi function words & common loan-collection particles
+        "main", "aap", "aapka", "aapki", "aapke", "hum", "humne", "yeh", "woh",
+        "ki", "ka", "ke", "ko", "se", "mein", "par", "pe", "tak", "aur", "ya",
+        "hai", "hain", "hoon", "ho", "tha", "thi", "the", "kar", "karna", "karenge",
+        "nahi", "na", "haan", "ji", "kya", "kab", "kaise", "kyun", "kahan",
+        "theek", "bilkul", "dhanyavaad", "namaste", "boliye", "diya", "diye",
+        "rupees", "rupaye", "loan", "emi", "payment", "pay", "account", "upi",
     }
 )
 
-_DOMAIN_WORDS = frozenset(
-    """
-    loan loans payment payments pay paid rupees rupee amount amounts instalment
-    instalments installment installments due overdue emi bank account credit
-    borrower lender lending collections collection upi link number mobile date
-    days day week month today tomorrow yesterday agent asha finance finserv
-    aadhaar pan card interest fee fees balance remaining salary income
-    """.split()
-)
+_TOKEN_RE = re.compile(r"[A-Za-z0-9']+")
 
 
-# ------------------------------------------------------------------ thresholds
-@dataclass
-class AsrThresholds:
-    """Quality thresholds loaded from the ``domain.asr_thresholds`` block."""
+class AudibilityClass(str, Enum):
+    """Call-level audibility classification before rule/LLM auditing."""
 
+    AUDITABLE = "AUDITABLE"
+    PARTIAL = "PARTIAL"
+    UNAUDITABLE = "UNAUDITABLE"
+
+
+@dataclass(frozen=True)
+class ASRThresholds:
+    """Configurable thresholds loaded from config/policies.yaml domain.asr_thresholds."""
+
+    supported_languages: frozenset[str] = frozenset({"en", "hi"})
     min_asr_conf: float = 0.60
     min_lang_prob: float = 0.65
     max_no_speech_prob: float = 0.30
@@ -258,613 +64,338 @@ class AsrThresholds:
     review_below_coverage: float = 0.80
     gibberish_min_tokens: int = 4
     gibberish_min_stopword_ratio: float = 0.10
-    garble_markers: tuple[str, ...] = DEFAULT_GARBLE_MARKERS
-    supported_languages: frozenset[str] = frozenset(DEFAULT_SUPPORTED_LANGUAGES)
+    garble_markers: tuple[str, ...] = ("[inaudible]", "[crosstalk]", "[unintelligible]", "...")
+    opening_window_s: float = 30.0
 
     @classmethod
-    def from_config(cls, domain: Optional[dict[str, Any]] = None) -> "AsrThresholds":
-        domain = domain or {}
-        cfg = dict(domain.get("asr_thresholds") or {})
-        supported = domain.get("supported_languages") or DEFAULT_SUPPORTED_LANGUAGES
-        markers = cfg.pop("garble_markers", None) or DEFAULT_GARBLE_MARKERS
-        known = {f for f in cls.__dataclass_fields__ if f not in {"garble_markers", "supported_languages"}}
-        kwargs = {k: v for k, v in cfg.items() if k in known}
+    def from_config(cls, path: str | Path = DEFAULT_POLICIES_PATH) -> "ASRThresholds":
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        domain = raw.get("domain") or {}
+        thr = domain.get("asr_thresholds") or {}
+        langs = domain.get("supported_languages") or ["en", "hi"]
+        markers = thr.get("garble_markers") or ["[inaudible]", "[crosstalk]", "[unintelligible]", "..."]
         return cls(
-            **kwargs,
-            garble_markers=tuple(markers),
-            supported_languages=frozenset(str(x).lower() for x in supported),
+            supported_languages=frozenset(str(x).lower() for x in langs),
+            min_asr_conf=float(thr.get("min_asr_conf", 0.60)),
+            min_lang_prob=float(thr.get("min_lang_prob", 0.65)),
+            max_no_speech_prob=float(thr.get("max_no_speech_prob", 0.30)),
+            min_compression_ratio=float(thr.get("min_compression_ratio", 1.00)),
+            max_compression_ratio=float(thr.get("max_compression_ratio", 2.60)),
+            unauditable_below_coverage=float(thr.get("unauditable_below_coverage", 0.50)),
+            review_below_coverage=float(thr.get("review_below_coverage", 0.80)),
+            gibberish_min_tokens=int(thr.get("gibberish_min_tokens", 4)),
+            gibberish_min_stopword_ratio=float(thr.get("gibberish_min_stopword_ratio", 0.10)),
+            garble_markers=tuple(str(m).lower() for m in markers),
         )
 
 
-@lru_cache(maxsize=8)
-def _load_domain_cached(path: str) -> dict[str, Any]:
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    return raw.get("domain") or {}
+@dataclass(frozen=True)
+class TurnSignalAssessment:
+    """Quality assessment of a single transcript turn."""
 
-
-def load_asr_config(path: str | Path | None = None) -> AsrThresholds:
-    """Load ASR thresholds from ``config/policies.yaml`` (or a supplied path)."""
-    if path is None:
-        path = DEFAULT_POLICIES_PATH
-    if isinstance(path, dict):
-        return AsrThresholds.from_config(path)
-    return AsrThresholds.from_config(_load_domain_cached(str(path)))
-
-
-load_thresholds = load_asr_config
-
-
-# ------------------------------------------------------------------ helpers
-def _field(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, dict):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
-
-
-def _turns_of(call: Any) -> list[Any]:
-    if call is None:
-        return []
-    if isinstance(call, (list, tuple)):
-        return list(call)
-    turns = _field(call, "turns")
-    return list(turns or [])
-
-
-def _duration(turn: Any) -> float:
-    start = _field(turn, "start", 0.0) or 0.0
-    end = _field(turn, "end", start) or start
-    try:
-        return max(0.0, float(end) - float(start))
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _as_probability(value: Any) -> Optional[float]:
-    """Accept a probability or a (negative) average log-probability."""
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(v):
-        return None
-    if v < 0.0:
-        return math.exp(max(v, -745.0))
-    return v
-
-
-def _asr_confidence(turn: Any) -> Optional[float]:
-    for key in ("asr_conf", "avg_logprob", "avg_log_prob", "logprob", "log_prob", "asr_logprob", "asr_log_prob"):
-        value = _field(turn, key)
-        if value is not None:
-            return _as_probability(value)
-    return None
-
-
-def _language(turn: Any) -> Optional[str]:
-    value = _field(turn, "lang")
-    if value is None:
-        value = _field(turn, "language")
-    if value is None:
-        return None
-    lang = str(value).strip().lower()
-    return lang or None
-
-
-def _language_supported(lang: Optional[str], supported: Iterable[str]) -> bool:
-    if lang is None:
-        return True
-    base = lang.split("-")[0].split("_")[0]
-    return base in {str(s).lower().split("-")[0] for s in supported}
-
-
-# ------------------------------------------------------------------ gibberish
-@dataclass
-class GibberishVerdict:
-    """Outcome of the deterministic gibberish heuristic."""
-
-    is_gibberish: bool
-    reason: Optional[str] = None
-    metrics: dict[str, Any] = field(default_factory=dict)
-
-    def __bool__(self) -> bool:  # allows ``if detect_gibberish(...):``
-        return self.is_gibberish
-
-    def __getitem__(self, key: str) -> Any:
-        return getattr(self, key)
-
-
-def _words(text: str) -> list[str]:
-    return re.findall(r"[a-zA-Z]+(?:'[a-zA-Z]+)?", text.lower())
-
-
-def _garble_marker(text: str, thresholds: AsrThresholds) -> Optional[str]:
-    lower = text.lower()
-    for marker in thresholds.garble_markers:
-        if not marker:
-            continue
-        if marker == "...":
-            # A single ellipsis is normal punctuation; repeated ellipses are noise.
-            if lower.count("...") >= 2:
-                return marker
-        elif marker.lower() in lower:
-            return marker
-    return None
-
-
-def detect_gibberish(
-    text: str,
-    turn: Any = None,
-    thresholds: AsrThresholds | None = None,
-) -> GibberishVerdict:
-    """Return whether ``text`` looks like ASR word-salad rather than speech.
-
-    Signals:
-    * garble markers (handled as low confidence, not gibberish);
-    * a content-word salad: >= N tokens, almost no function words, no digits,
-      domain terms or coherent bigrams;
-    * repetitive output: very high compression ratio or low unique-token ratio.
-
-    The word-salad check is applied to English only.  Hindi is supported by the
-    domain but its romanised text would otherwise trip an English stopword test.
-    """
-    thresholds = thresholds or load_asr_config()
-    text = text or ""
-    tokens = _words(text)
-    metrics: dict[str, Any] = {"tokens": len(tokens)}
-
-    cr = _field(turn, "compression_ratio")
-    try:
-        cr_f = float(cr) if cr is not None else None
-    except (TypeError, ValueError):
-        cr_f = None
-
-    if cr_f is not None and cr_f > thresholds.max_compression_ratio:
-        metrics["compression_ratio"] = cr_f
-        return GibberishVerdict(True, "REPETITIVE_COMPRESSION", metrics)
-
-    if len(tokens) < thresholds.gibberish_min_tokens:
-        metrics["compression_ratio"] = cr_f
-        return GibberishVerdict(False, None, metrics)
-
-    stop_ratio = sum(1 for t in tokens if t in _STOPWORDS or t in _HI_STOPWORDS) / len(tokens)
-    dict_ratio = sum(1 for t in tokens if t in _DICTIONARY) / len(tokens)
-    unique_ratio = len(set(tokens)) / len(tokens)
-    has_digit = bool(re.search(r"\d", text))
-    has_domain = any(t in _DOMAIN_WORDS for t in tokens)
-    has_bigram = any(
-        (tokens[i], tokens[i + 1]) in _COMMON_BIGRAMS for i in range(len(tokens) - 1)
-    )
-    grammar_count = sum(1 for t in tokens if t in _STOPWORDS or t in _HI_STOPWORDS)
-
-    metrics.update(
-        {
-            "stopword_ratio": round(stop_ratio, 4),
-            "dictionary_ratio": round(dict_ratio, 4),
-            "unique_ratio": round(unique_ratio, 4),
-            "has_digit": has_digit,
-            "has_domain_word": has_domain,
-            "has_coherent_bigram": has_bigram,
-            "compression_ratio": cr_f,
-        }
-    )
-
-    if len(tokens) >= 8 and unique_ratio < 0.40:
-        return GibberishVerdict(True, "REPETITIVE", metrics)
-
-    lang = _language(turn)
-    english = lang is None or lang.split("-")[0].split("_")[0] == "en"
-    if not english:
-        return GibberishVerdict(False, None, metrics)
-
-    coherent = (
-        has_digit
-        or has_domain
-        or has_bigram
-        or (grammar_count >= 2 and stop_ratio >= thresholds.gibberish_min_stopword_ratio)
-    )
-    if not coherent and dict_ratio >= 0.50:
-        return GibberishVerdict(True, "WORD_SALAD", metrics)
-    if not coherent and stop_ratio < thresholds.gibberish_min_stopword_ratio:
-        return GibberishVerdict(True, "WORD_SALAD", metrics)
-
-    return GibberishVerdict(False, None, metrics)
-
-
-def is_gibberish(
-    text: str,
-    turn: Any = None,
-    thresholds: AsrThresholds | None = None,
-) -> bool:
-    """Convenience boolean wrapper around :func:`detect_gibberish`."""
-    return detect_gibberish(text, turn=turn, thresholds=thresholds).is_gibberish
-
-
-# ------------------------------------------------------------------ per turn
-@dataclass
-class TurnAssessment:
-    """Quality assessment for one transcript turn."""
-
-    index: int
-    speaker: str
-    text: str
-    start: float
-    end: float
-    duration: float
+    turn_index: int
     audible: bool
-    reasons: list[str]
-    codes: list[str]
-    gibberish: bool
-    unsupported_language: bool
-    low_confidence: bool
-    metrics: dict[str, Any] = field(default_factory=dict)
-
-    @property
-    def masked(self) -> bool:
-        return not self.audible
-
-    @property
-    def primary_reason(self) -> Optional[str]:
-        for reason in _REASON_PRIORITY:
-            if reason in self.reasons:
-                return reason
-        return self.reasons[0] if self.reasons else None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "index": self.index,
-            "speaker": self.speaker,
-            "text": self.text,
-            "start": self.start,
-            "end": self.end,
-            "duration": self.duration,
-            "audible": self.audible,
-            "masked": self.masked,
-            "reasons": list(self.reasons),
-            "codes": list(self.codes),
-            "gibberish": self.gibberish,
-            "unsupported_language": self.unsupported_language,
-            "low_confidence": self.low_confidence,
-            "primary_reason": self.primary_reason,
-            "metrics": dict(self.metrics),
-        }
-
-    def __getitem__(self, key: str) -> Any:
-        if key == "masked":
-            return self.masked
-        if key == "primary_reason":
-            return self.primary_reason
-        return getattr(self, key)
+    duration: float
+    failure_kind: Optional[str] = None  # 'unsupported_lang' | 'gibberish' | 'garble'
+    reasons: tuple[str, ...] = ()
 
 
-def assess_turn(
-    turn: Any,
-    index: int = 0,
-    thresholds: AsrThresholds | None = None,
-) -> TurnAssessment:
-    """Run every ASR quality check for a single turn."""
-    thresholds = thresholds or load_asr_config()
-    text = str(_field(turn, "text", "") or "")
-    speaker = str(_field(turn, "speaker", "") or "")
-    start = float(_field(turn, "start", 0.0) or 0.0)
-    end = float(_field(turn, "end", start) or start)
-    duration = _duration(turn)
+@dataclass(frozen=True)
+class ASRReport:
+    """Call-wide ASR audibility decision across every turn/window."""
 
-    reasons: list[str] = []
-    codes: list[str] = []
-    metrics: dict[str, Any] = {}
-
-    asr_conf = _asr_confidence(turn)
-    metrics["asr_conf"] = asr_conf
-    if asr_conf is not None and asr_conf < thresholds.min_asr_conf:
-        _add_reason(reasons, codes, LOW_CONFIDENCE, "LOW_ASR_CONF")
-
-    lang = _language(turn)
-    metrics["lang"] = lang
-    if not _language_supported(lang, thresholds.supported_languages):
-        _add_reason(reasons, codes, UNSUPPORTED_LANGUAGE, "UNSUPPORTED_LANG")
-
-    lang_prob = _field(turn, "lang_prob")
-    try:
-        lang_prob_f = float(lang_prob) if lang_prob is not None else None
-    except (TypeError, ValueError):
-        lang_prob_f = None
-    metrics["lang_prob"] = lang_prob_f
-    if lang_prob_f is not None and lang_prob_f < thresholds.min_lang_prob:
-        _add_reason(reasons, codes, LOW_CONFIDENCE, "LOW_LANG_PROB")
-
-    no_speech = _field(turn, "no_speech_prob")
-    try:
-        no_speech_f = float(no_speech) if no_speech is not None else None
-    except (TypeError, ValueError):
-        no_speech_f = None
-    metrics["no_speech_prob"] = no_speech_f
-    if no_speech_f is not None and no_speech_f > thresholds.max_no_speech_prob:
-        _add_reason(reasons, codes, LOW_CONFIDENCE, "NO_SPEECH")
-
-    cr = _field(turn, "compression_ratio")
-    try:
-        cr_f = float(cr) if cr is not None else None
-    except (TypeError, ValueError):
-        cr_f = None
-    metrics["compression_ratio"] = cr_f
-    if cr_f is not None:
-        if cr_f < thresholds.min_compression_ratio:
-            _add_reason(reasons, codes, LOW_CONFIDENCE, "COMPRESSION_LOW")
-        elif cr_f > thresholds.max_compression_ratio:
-            _add_reason(reasons, codes, GIBBERISH, "COMPRESSION_HIGH")
-
-    marker = _garble_marker(text, thresholds)
-    if marker is not None:
-        metrics["garble_marker"] = marker
-        _add_reason(reasons, codes, LOW_CONFIDENCE, "GARBLE_MARKER")
-
-    gib = detect_gibberish(text, turn=turn, thresholds=thresholds)
-    metrics["gibberish"] = gib.metrics
-    if gib.is_gibberish:
-        _add_reason(reasons, codes, GIBBERISH, gib.reason or "GIBBERISH")
-
-    audible = not reasons
-    return TurnAssessment(
-        index=index,
-        speaker=speaker,
-        text=text,
-        start=start,
-        end=end,
-        duration=duration,
-        audible=audible,
-        reasons=_dedupe(reasons),
-        codes=_dedupe(codes),
-        gibberish=GIBBERISH in reasons,
-        unsupported_language=UNSUPPORTED_LANGUAGE in reasons,
-        low_confidence=LOW_CONFIDENCE in reasons,
-        metrics=metrics,
-    )
-
-
-def _add_reason(reasons: list[str], codes: list[str], reason: str, code: str) -> None:
-    reasons.append(reason)
-    codes.append(code)
-
-
-def _dedupe(values: list[str]) -> list[str]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for value in values:
-        if value not in seen:
-            seen.add(value)
-            out.append(value)
-    return out
-
-
-def check_turn(
-    turn: Any,
-    index: int = 0,
-    thresholds: AsrThresholds | None = None,
-) -> TurnAssessment:
-    """Alias for :func:`assess_turn`."""
-    return assess_turn(turn, index=index, thresholds=thresholds)
-
-
-def turn_is_audible(turn: Any, thresholds: AsrThresholds | None = None) -> bool:
-    return assess_turn(turn, thresholds=thresholds).audible
-
-
-# ------------------------------------------------------------------ call level
-@dataclass
-class AsrReport:
-    """Call-level ASR quality report."""
-
-    turns: list[TurnAssessment]
+    audibility: AudibilityClass
+    ledger_state: LedgerState
     coverage: float
-    classification: str
-    dominant_reason: Optional[str]
-    audible_seconds: float
-    total_seconds: float
-    opening_masked: bool
-    unprovable_policies: list[str]
-    review_recommended: bool
-    thresholds: AsrThresholds
-
-    @property
-    def status(self) -> str:
-        return self.classification
-
-    @property
-    def turn_assessments(self) -> list[TurnAssessment]:
-        return self.turns
-
-    @property
-    def masked_turn_indices(self) -> list[int]:
-        return [t.index for t in self.turns if not t.audible]
-
-    @property
-    def inaudible_turns(self) -> list[int]:
-        return self.masked_turn_indices
-
-    @property
-    def audible_turn_indices(self) -> list[int]:
-        return [t.index for t in self.turns if t.audible]
-
-    @property
-    def is_auditable(self) -> bool:
-        return self.classification == AUDITABLE
-
-    @property
-    def is_partial(self) -> bool:
-        return self.classification == PARTIAL
-
-    @property
-    def is_unauditable(self) -> bool:
-        return self.classification == UNAUDITABLE
+    total_duration_s: float
+    audible_duration_s: float
+    dominant_reason: Optional[str] = None
+    unprovable_policies: tuple[str, ...] = ()
+    review_reasons: tuple[ReviewReason, ...] = ()
+    inaudible_turn_indices: tuple[int, ...] = ()
+    turn_assessments: tuple[TurnSignalAssessment, ...] = field(default_factory=tuple)
 
     @property
     def needs_review(self) -> bool:
-        return self.classification != AUDITABLE or self.review_recommended
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "coverage": self.coverage,
-            "classification": self.classification,
-            "status": self.status,
-            "dominant_reason": self.dominant_reason,
-            "audible_seconds": self.audible_seconds,
-            "total_seconds": self.total_seconds,
-            "opening_masked": self.opening_masked,
-            "unprovable_policies": list(self.unprovable_policies),
-            "review_recommended": self.review_recommended,
-            "masked_turn_indices": self.masked_turn_indices,
-            "turns": [t.to_dict() for t in self.turns],
-        }
-
-    def __getitem__(self, key: str) -> Any:
-        if key == "status":
-            return self.status
-        if key == "turn_assessments":
-            return self.turn_assessments
-        if key == "masked_turn_indices":
-            return self.masked_turn_indices
-        if key == "inaudible_turns":
-            return self.inaudible_turns
-        return getattr(self, key)
+        return len(self.review_reasons) > 0
 
 
-def compute_coverage(
-    turns_or_assessments: Iterable[Any],
-    thresholds: AsrThresholds | None = None,
-) -> float:
-    """Return ``audible_seconds / total_seconds`` for a call."""
-    items = list(turns_or_assessments or [])
-    total = 0.0
-    audible = 0.0
-    for item in items:
-        if isinstance(item, TurnAssessment):
-            duration = item.duration
-            is_audible = item.audible
-        else:
-            duration = _duration(item)
-            is_audible = assess_turn(item, thresholds=thresholds).audible
-        total += duration
-        if is_audible:
-            audible += duration
-    if total <= 0.0:
-        return 0.0
-    return min(1.0, max(0.0, audible / total))
-
-
-def classify_coverage(
-    coverage: float,
-    thresholds: AsrThresholds | None = None,
-) -> str:
-    """Map a coverage fraction to AUDITABLE / PARTIAL / UNAUDITABLE."""
-    thresholds = thresholds or load_asr_config()
-    if coverage >= 1.0 - 1e-9:
-        return AUDITABLE
-    if coverage >= thresholds.unauditable_below_coverage:
-        return PARTIAL
-    return UNAUDITABLE
-
-
-def _dominant_reason(assessments: list[TurnAssessment]) -> Optional[str]:
-    duration_by_reason: dict[str, float] = {}
-    order: list[str] = []
-    for assessment in assessments:
-        if assessment.audible:
-            continue
-        reason = assessment.primary_reason
-        if reason is None:
-            continue
-        if reason not in duration_by_reason:
-            duration_by_reason[reason] = 0.0
-            order.append(reason)
-        duration_by_reason[reason] += assessment.duration
-    if not order:
-        return None
-    return max(order, key=lambda reason: duration_by_reason[reason])
-
-
-def analyze_call(
-    call_or_turns: Any,
-    thresholds: AsrThresholds | None = None,
-    opening_seconds: float = 30.0,
-) -> AsrReport:
-    """Assess every turn in a call and classify overall coverage.
-
-    ``call_or_turns`` may be a ``CallRecord``, a dict with a ``turns`` key, or
-    a bare list of turn dicts/models.
-    """
-    thresholds = thresholds or load_asr_config()
-    raw_turns = _turns_of(call_or_turns)
-    assessments = [assess_turn(turn, index=i, thresholds=thresholds) for i, turn in enumerate(raw_turns)]
-
-    total = sum(a.duration for a in assessments)
-    audible = sum(a.duration for a in assessments if a.audible)
-    coverage = min(1.0, max(0.0, audible / total)) if total > 0.0 else 0.0
-    classification = classify_coverage(coverage, thresholds)
-
-    if not assessments:
-        dominant: Optional[str] = NO_CONTENT
-    elif classification == UNAUDITABLE:
-        dominant = _dominant_reason(assessments) or LOW_CONFIDENCE
-    else:
-        dominant = None
-
-    opening_agent_turns = [
-        a for a in assessments if a.speaker == "agent" and a.start < opening_seconds
-    ]
-    opening_masked = any(not a.audible for a in opening_agent_turns)
-    unprovable = ["agent_identity_disclosure"] if opening_masked else []
-
-    review_recommended = (
-        classification == PARTIAL and coverage < thresholds.review_below_coverage
-    )
-
-    return AsrReport(
-        turns=assessments,
-        coverage=round(coverage, 6),
-        classification=classification,
-        dominant_reason=dominant,
-        audible_seconds=round(audible, 6),
-        total_seconds=round(total, 6),
-        opening_masked=opening_masked,
-        unprovable_policies=unprovable,
-        review_recommended=review_recommended,
-        thresholds=thresholds,
-    )
-
-
-# Convenient aliases used by the pipeline / tests.
-assess_call = analyze_call
-evaluate_asr = analyze_call
-analyze_transcript = analyze_call
-AsrSignals = AsrReport
-TurnSignals = TurnAssessment
-
-
-def masked_turns(report: AsrReport) -> list[int]:
-    """Indices of turns that are not audible."""
-    return report.masked_turn_indices
-
-
-def opening_window_masked(
-    report: AsrReport,
-    seconds: float = 30.0,
+def is_gibberish_text(
+    text: str,
+    thresholds: ASRThresholds,
+    low_signal: bool = False,
 ) -> bool:
-    """True when any agent turn in the opening window is inaudible."""
-    return any(
-        t.speaker == "agent" and t.start < seconds and not t.audible
-        for t in report.turns
+    """Heuristic check for ASR-hallucinated word salad or repetitive loops.
+
+    Real English dictionary words are not treated as evidence of meaning.
+    Coherence requires function words / digits, or function-word bigrams
+    typical of EN/HI collections speech. Content-word salads (e.g. generator
+    WORDS) fail that check without an LLM.
+    """
+    tokens = _TOKEN_RE.findall(text.lower())
+    if not tokens:
+        return False
+
+    # High repetition in longer turns (e.g. ASR looping on noise / compression)
+    if len(tokens) >= 6:
+        counts = Counter(tokens)
+        if counts.most_common(1)[0][1] / len(tokens) >= 0.50:
+            return True
+
+    fn_hits = sum(1 for tok in tokens if tok in COHERENT_FUNCTION_WORDS or tok.isdigit())
+    fn_ratio = fn_hits / len(tokens)
+
+    if len(tokens) >= 2:
+        coherent_bigrams = sum(
+            1
+            for a, b in zip(tokens, tokens[1:])
+            if a in COHERENT_FUNCTION_WORDS or b in COHERENT_FUNCTION_WORDS or a.isdigit() or b.isdigit()
+        )
+        bigram_ratio = coherent_bigrams / (len(tokens) - 1)
+    else:
+        bigram_ratio = 1.0 if fn_hits else 0.0
+
+    if len(tokens) >= thresholds.gibberish_min_tokens and fn_ratio < thresholds.gibberish_min_stopword_ratio:
+        return True
+    if (
+        len(tokens) >= thresholds.gibberish_min_tokens
+        and fn_ratio < 0.15
+        and bigram_ratio < thresholds.gibberish_min_stopword_ratio
+    ):
+        return True
+
+    # Three-plus content words with no function words is word-salad even at high ASR conf
+    if len(tokens) >= 3 and fn_hits == 0:
+        return True
+
+    # Short turns with zero function words and degraded ASR confidence/lang_prob
+    if low_signal and fn_hits == 0:
+        return True
+
+    return False
+
+
+def _has_garble_marker(text: str, thresholds: ASRThresholds) -> bool:
+    lowered = text.lower()
+    return any(marker in lowered for marker in thresholds.garble_markers)
+
+
+def _logprob_to_confidence(raw: Any) -> Optional[float]:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value):
+        return None
+    if value <= 0.0:
+        return math.exp(value)
+    if value <= 1.0:
+        return value
+    return None
+
+
+def _coerce_turn(turn: Turn | dict[str, Any]) -> Turn:
+    """Build a Turn, mapping avg_logprob / log_prob onto asr_conf when needed."""
+    if isinstance(turn, Turn):
+        return turn
+    payload = dict(turn)
+    if payload.get("asr_conf") is None:
+        for key in ("avg_logprob", "log_prob", "logprob"):
+            if key in payload and payload[key] is not None:
+                conf = _logprob_to_confidence(payload[key])
+                if conf is not None:
+                    payload["asr_conf"] = conf
+                break
+    return Turn(**payload)
+
+
+def _confidence_from_turn(turn: Turn) -> Optional[float]:
+    """Return asr_conf, mapping a negative log-prob onto (0, 1] when needed."""
+    if turn.asr_conf is not None:
+        return turn.asr_conf
+    extra = getattr(turn, "model_extra", None) or {}
+    raw = extra.get("avg_logprob", extra.get("log_prob", extra.get("logprob")))
+    if raw is None:
+        return None
+    value = float(raw)
+    if value <= 0.0:
+        return math.exp(value)
+    return value if 0.0 <= value <= 1.0 else None
+
+
+def assess_turn(
+    turn_index: int,
+    turn: Turn,
+    thresholds: ASRThresholds,
+    fallback_lang: Optional[str] = None,
+) -> TurnSignalAssessment:
+    """Evaluate a single turn's language, ASR signals, and gibberish heuristics."""
+    reasons: list[str] = []
+    lang = (turn.lang or fallback_lang or "").lower() or None
+    asr_conf = _confidence_from_turn(turn)
+
+    if lang is not None and lang not in thresholds.supported_languages:
+        reasons.append(f"unsupported_language:{lang}")
+        return TurnSignalAssessment(
+            turn_index=turn_index,
+            audible=False,
+            duration=turn.duration,
+            failure_kind="unsupported_lang",
+            reasons=tuple(reasons),
+        )
+
+    has_marker = _has_garble_marker(turn.text, thresholds)
+    if has_marker:
+        reasons.append("garble_marker")
+
+    if turn.no_speech_prob is not None and turn.no_speech_prob > thresholds.max_no_speech_prob:
+        reasons.append("high_no_speech_prob")
+
+    if asr_conf is not None and asr_conf < thresholds.min_asr_conf:
+        reasons.append("low_asr_conf")
+
+    if turn.lang_prob is not None and turn.lang_prob < thresholds.min_lang_prob:
+        reasons.append("low_lang_prob")
+
+    high_compression = (
+        turn.compression_ratio is not None
+        and turn.compression_ratio > thresholds.max_compression_ratio
+    )
+    low_compression = (
+        turn.compression_ratio is not None
+        and turn.compression_ratio < thresholds.min_compression_ratio
+    )
+    if high_compression:
+        reasons.append("high_compression_ratio")
+    if low_compression:
+        reasons.append("low_compression_ratio")
+
+    low_signal = (
+        (asr_conf is not None and asr_conf < thresholds.min_asr_conf)
+        or (turn.lang_prob is not None and turn.lang_prob < thresholds.min_lang_prob)
+    )
+    gibberish = (not has_marker) and (
+        high_compression or is_gibberish_text(turn.text, thresholds, low_signal=low_signal)
+    )
+    if gibberish:
+        reasons.append("gibberish_heuristic")
+
+    if not reasons:
+        return TurnSignalAssessment(
+            turn_index=turn_index,
+            audible=True,
+            duration=turn.duration,
+            failure_kind=None,
+            reasons=(),
+        )
+
+    # Distinguish garbled audio (LOW_CONFIDENCE) vs. hallucinated word-salad (GIBBERISH)
+    is_garble = (
+        has_marker
+        or "high_no_speech_prob" in reasons
+        or "low_compression_ratio" in reasons
+    )
+    failure_kind = "garble" if is_garble else ("gibberish" if gibberish else "garble")
+
+    return TurnSignalAssessment(
+        turn_index=turn_index,
+        audible=False,
+        duration=turn.duration,
+        failure_kind=failure_kind,
+        reasons=tuple(reasons),
     )
 
 
+def evaluate_asr_signals(
+    turns: Iterable[Turn | dict[str, Any]],
+    call_language: Optional[str] = None,
+    thresholds: Optional[ASRThresholds] = None,
+) -> ASRReport:
+    """Assess ASR quality across every turn/window and classify call audibility."""
+    thr = thresholds or ASRThresholds.from_config()
+    parsed_turns = [_coerce_turn(t) for t in turns]
 
-# ------------------------------------------------------------------ aliases
-evaluate_call = analyze_call
-check_asr = analyze_call
-get_asr_report = analyze_call
-load_asr_thresholds = load_asr_config
-coverage = compute_coverage
-classify = classify_coverage
+    if not parsed_turns:
+        return ASRReport(
+            audibility=AudibilityClass.UNAUDITABLE,
+            ledger_state=LedgerState.UNAUDITABLE,
+            coverage=0.0,
+            total_duration_s=0.0,
+            audible_duration_s=0.0,
+            dominant_reason="NO_CONTENT",
+        )
+
+    assessments = tuple(
+        assess_turn(i, turn, thr, fallback_lang=call_language)
+        for i, turn in enumerate(parsed_turns)
+    )
+    total_dur = sum(a.duration for a in assessments) or 1.0
+    audible_dur = sum(a.duration for a in assessments if a.audible)
+    coverage = round(audible_dur / total_dur, 3)
+    inaudible_indices = tuple(a.turn_index for a in assessments if not a.audible)
+
+    # Opening-window agent turns that are masked make identity disclosure unprovable.
+    unprovable: list[str] = []
+    opening_agent_indices = [
+        i for i, t in enumerate(parsed_turns)
+        if t.speaker == "agent" and t.start < thr.opening_window_s
+    ]
+    if opening_agent_indices and any(not assessments[i].audible for i in opening_agent_indices):
+        unprovable.append("agent_identity_disclosure")
+
+    if coverage < thr.unauditable_below_coverage:
+        dur_by_kind: Counter[str] = Counter()
+        for a in assessments:
+            if not a.audible and a.failure_kind:
+                dur_by_kind[a.failure_kind] += a.duration
+        top_kind = dur_by_kind.most_common(1)[0][0] if dur_by_kind else "garble"
+        reason_map = {
+            "garble": ("LOW_CONFIDENCE", ReviewReason.UNAUDITABLE_LOW_CONFIDENCE),
+            "gibberish": ("GIBBERISH", ReviewReason.UNAUDITABLE_GIBBERISH),
+            "unsupported_lang": ("UNSUPPORTED_LANGUAGE", ReviewReason.UNAUDITABLE_UNSUPPORTED_LANGUAGE),
+        }
+        dom_reason, review_reason = reason_map[top_kind]
+        return ASRReport(
+            audibility=AudibilityClass.UNAUDITABLE,
+            ledger_state=LedgerState.UNAUDITABLE,
+            coverage=coverage,
+            total_duration_s=round(total_dur, 3),
+            audible_duration_s=round(audible_dur, 3),
+            dominant_reason=dom_reason,
+            unprovable_policies=tuple(unprovable),
+            review_reasons=(review_reason,),
+            inaudible_turn_indices=inaudible_indices,
+            turn_assessments=assessments,
+        )
+
+    if inaudible_indices:
+        review_reasons: list[ReviewReason] = []
+        if unprovable:
+            review_reasons.append(ReviewReason.UNPROVABLE_DISCLOSURE)
+        if coverage < thr.review_below_coverage:
+            review_reasons.append(ReviewReason.LOW_COVERAGE)
+        return ASRReport(
+            audibility=AudibilityClass.PARTIAL,
+            ledger_state=LedgerState.PARTIAL,
+            coverage=coverage,
+            total_duration_s=round(total_dur, 3),
+            audible_duration_s=round(audible_dur, 3),
+            dominant_reason="PARTIAL_COVERAGE",
+            unprovable_policies=tuple(unprovable),
+            review_reasons=tuple(review_reasons),
+            inaudible_turn_indices=inaudible_indices,
+            turn_assessments=assessments,
+        )
+
+    return ASRReport(
+        audibility=AudibilityClass.AUDITABLE,
+        ledger_state=LedgerState.AUDITED,
+        coverage=1.0,
+        total_duration_s=round(total_dur, 3),
+        audible_duration_s=round(audible_dur, 3),
+        dominant_reason=None,
+        unprovable_policies=(),
+        review_reasons=(),
+        inaudible_turn_indices=(),
+        turn_assessments=assessments,
+    )
