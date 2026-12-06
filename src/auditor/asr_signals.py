@@ -344,8 +344,12 @@ def evaluate_asr_signals(
         assess_turn(i, turn, thr, fallback_lang=call_language)
         for i, turn in enumerate(parsed_turns)
     )
-    total_dur = sum(a.duration for a in assessments) or 1.0
-    audible_dur = sum(a.duration for a in assessments if a.audible)
+    total_dur = sum(a.duration for a in assessments)
+    if total_dur <= 0:
+        total_dur = float(len(assessments))
+        audible_dur = float(sum(1 for a in assessments if a.audible))
+    else:
+        audible_dur = sum(a.duration for a in assessments if a.audible)
     coverage = round(audible_dur / total_dur, 3)
     inaudible_indices = tuple(a.turn_index for a in assessments if not a.audible)
 
@@ -380,6 +384,20 @@ def evaluate_asr_signals(
             unprovable_policies=tuple(unprovable),
             review_reasons=(review_reason,),
             inaudible_turn_indices=inaudible_indices,
+            turn_assessments=assessments,
+        )
+
+    if coverage >= 1.0:
+        return ASRReport(
+            audibility=AudibilityClass.AUDITABLE,
+            ledger_state=LedgerState.AUDITED,
+            coverage=1.0,
+            total_duration_s=round(total_dur, 3),
+            audible_duration_s=round(audible_dur, 3),
+            dominant_reason=None,
+            unprovable_policies=(),
+            review_reasons=(),
+            inaudible_turn_indices=(),
             turn_assessments=assessments,
         )
 
