@@ -44,6 +44,7 @@ class RuleDecision(str, Enum):
     CLEAR_PASS = "CLEAR_PASS"
     CLEAR_VIOLATION = "CLEAR_VIOLATION"
     UNCERTAIN = "UNCERTAIN"
+    UNPROVABLE = "UNPROVABLE"
 
 
 class PolicyType(str, Enum):
