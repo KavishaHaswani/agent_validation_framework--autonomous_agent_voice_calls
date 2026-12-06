@@ -62,13 +62,13 @@ loads it automatically.
 
 ```bash
 cp .env.example .env
-# set OPENAI_API_KEY in .env
+# set AICREDITS_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, or GEMINI_API_KEY
 PYTHONPATH=src python -m auditor.benchmark
 ```
 
 Defaults:
 - calls: `data/sample/test.jsonl`
-- client: `openai`
+- client: `auto` (AICredits, OpenAI, Anthropic, or Gemini, based on the configured key)
 - output: `data/results/benchmark.json` (gitignored)
 
 Useful variants:
@@ -80,6 +80,9 @@ PYTHONPATH=src python -m auditor.benchmark --model gpt-4.1-nano
 # Gemini
 PYTHONPATH=src python -m auditor.benchmark --client gemini
 
+# AICredits (OpenAI-compatible gateway, INR wallet)
+PYTHONPATH=src python -m auditor.benchmark --client aicredits
+
 # offline, no key
 PYTHONPATH=src python -m auditor.benchmark --client heuristic
 
@@ -89,7 +92,11 @@ PYTHONPATH=src python -m auditor.benchmark --calls data/benchmark/bench.jsonl
 ```
 
 Optional overrides: `OPENAI_MODEL`, `OPENAI_BASE_URL`, `GEMINI_MODEL`,
-`GEMINI_BASE_URL`, `ANTHROPIC_MODEL`.
+`GEMINI_BASE_URL`, `ANTHROPIC_MODEL`, `AICREDITS_MODEL`, `AICREDITS_BASE_URL`.
+
+AICredits uses its own `AICREDITS_API_KEY` (starts with `sk-`) and model IDs
+with a provider prefix, such as `openai/gpt-4.1-mini`. Its base URL is
+`https://api.aicredits.in/v1`.
 
 The `--cache-db` flag wraps the provider in a SQLite response cache. Cache
 hits cost no tokens. Use `--cache-key-mode content` to deduplicate identical

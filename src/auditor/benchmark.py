@@ -21,6 +21,8 @@ from .env import load_env
 from .funnel import FunnelConfig, run_funnel
 from .llm_client import (
     AnthropicLLMClient,
+    DEFAULT_AICREDITS_BASE_URL,
+    DEFAULT_AICREDITS_MODEL,
     DEFAULT_ANTHROPIC_MODEL,
     DEFAULT_GEMINI_MODEL,
     DEFAULT_OPENAI_MODEL,
@@ -363,6 +365,17 @@ def _build_client(args: argparse.Namespace) -> tuple[LLMClient, str]:
     load_env()
     kind = args.client.lower()
     model = args.model.strip() if args.model else ""
+    if kind in {"auto", ""}:
+        if os.environ.get("AICREDITS_API_KEY"):
+            kind = "aicredits"
+        elif os.environ.get("OPENAI_API_KEY"):
+            kind = "openai"
+        elif os.environ.get("ANTHROPIC_API_KEY"):
+            kind = "anthropic"
+        elif os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
+            kind = "gemini"
+        else:
+            kind = "openai"
     if kind in {"anthropic", "real"}:
         if not os.environ.get("ANTHROPIC_API_KEY"):
             return _fallback_or_exit(args, "anthropic", "ANTHROPIC_API_KEY")
@@ -374,6 +387,21 @@ def _build_client(args: argparse.Namespace) -> tuple[LLMClient, str]:
         resolved = model or os.environ.get("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
         return OpenAICompatibleLLMClient(
             provider="openai", model=resolved, base_url=args.base_url or None
+        ), resolved
+    if kind in {"aicredits", "ai-credits", "aicredits.in"}:
+        api_key = os.environ.get("AICREDITS_API_KEY")
+        if not api_key:
+            return _fallback_or_exit(args, "aicredits", "AICREDITS_API_KEY")
+        resolved = model or os.environ.get("AICREDITS_MODEL") or DEFAULT_AICREDITS_MODEL
+        return OpenAICompatibleLLMClient(
+            provider="openai",
+            api_key=api_key,
+            model=resolved,
+            base_url=(
+                args.base_url
+                or os.environ.get("AICREDITS_BASE_URL")
+                or DEFAULT_AICREDITS_BASE_URL
+            ),
         ), resolved
     if kind in {"gemini", "google"}:
         if not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
@@ -414,8 +442,8 @@ def main() -> None:
     parser.add_argument("--styles", default="per_policy,grouped,all_in_one")
     parser.add_argument(
         "--client",
-        default="openai",
-        help="openai | anthropic | gemini | openai-compatible | heuristic | replay | stub",
+        default="auto",
+        help="auto | openai | anthropic | gemini | aicredits | openai-compatible | heuristic | replay | stub",
     )
     parser.add_argument("--model", default="")
     parser.add_argument("--base-url", default="")

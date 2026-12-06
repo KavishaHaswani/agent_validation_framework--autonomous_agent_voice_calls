@@ -6,6 +6,8 @@ import pytest
 
 from auditor.llm_client import (
     AnthropicLLMClient,
+    DEFAULT_AICREDITS_BASE_URL,
+    DEFAULT_AICREDITS_MODEL,
     HeuristicMockLLMClient,
     LLMError,
     LLMRequest,
@@ -227,3 +229,15 @@ def test_make_client_provider_names():
     assert isinstance(make_client("openai", api_key="x"), OpenAICompatibleLLMClient)
     assert make_client("gemini", api_key="x").provider == "gemini"
     assert make_client("chatgpt", api_key="x").provider == "openai"
+
+
+def test_make_client_aicredits_defaults(monkeypatch):
+    monkeypatch.delenv("AICREDITS_API_KEY", raising=False)
+    monkeypatch.delenv("AICREDITS_BASE_URL", raising=False)
+    monkeypatch.delenv("AICREDITS_MODEL", raising=False)
+    client = make_client("aicredits", api_key="sk-test")
+    assert isinstance(client, OpenAICompatibleLLMClient)
+    assert client.provider == "openai"
+    assert client.base_url == DEFAULT_AICREDITS_BASE_URL
+    assert client.model_id == DEFAULT_AICREDITS_MODEL
+    assert client.api_key == "sk-test"

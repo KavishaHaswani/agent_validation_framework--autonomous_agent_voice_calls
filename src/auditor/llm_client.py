@@ -41,6 +41,8 @@ DEFAULT_OPENAI_MODEL = "gpt-4.1-mini"
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite"
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+DEFAULT_AICREDITS_MODEL = "openai/gpt-4.1-mini"
+DEFAULT_AICREDITS_BASE_URL = "https://api.aicredits.in/v1"
 DEFAULT_FIXTURES_PATH = Path(__file__).resolve().parents[2] / "data" / "fixtures" / "llm_replay.jsonl"
 ALLOWED_VERDICTS = {v.value for v in VerdictValue}
 
@@ -1174,6 +1176,18 @@ def make_client(kind: str, **kwargs: Any) -> LLMClient:
         return AnthropicLLMClient(**kwargs)
     if normalized in {"openai", "chatgpt", "gpt"}:
         kwargs.setdefault("provider", "openai")
+        return OpenAICompatibleLLMClient(**kwargs)
+    if normalized in {"aicredits", "ai-credits", "aicredits.in"}:
+        load_env()
+        kwargs.setdefault("provider", "openai")
+        if kwargs.get("api_key") is None:
+            kwargs["api_key"] = os.environ.get("AICREDITS_API_KEY", "")
+        if not kwargs.get("base_url"):
+            kwargs["base_url"] = (
+                os.environ.get("AICREDITS_BASE_URL") or DEFAULT_AICREDITS_BASE_URL
+            )
+        if not kwargs.get("model"):
+            kwargs["model"] = os.environ.get("AICREDITS_MODEL") or DEFAULT_AICREDITS_MODEL
         return OpenAICompatibleLLMClient(**kwargs)
     if normalized in {"gemini", "google"}:
         kwargs.setdefault("provider", "gemini")

@@ -37,8 +37,9 @@ Formulation: each call is a list of turns plus metadata. Policies are local
 - **In-process asyncio queue.** The ledger makes crashes safe: on restart,
   anything not terminal is re-enqueued.
 - **LLM:** provider-agnostic OpenAI-compatible client. Default is OpenAI
-  `gpt-4.1-mini` at temperature 0 with strict JSON-schema output; Anthropic
-  and Gemini endpoints use the same parser. Every evidence quote is verified
+  `gpt-4.1-mini` at temperature 0 with strict JSON-schema output; Anthropic,
+  Gemini, and the AICredits gateway (`https://api.aicredits.in/v1`) use the
+  same parser. Every evidence quote is verified
   against the transcript, `UNINTELLIGIBLE` and `UNPROVABLE` are allowed, and
   the LLM can never override a layer-1 `CLEAR_VIOLATION`. Prompt style is
   configurable (`per_policy`, `grouped`, `all_in_one`); the benchmark compares
