@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review queue · Post-call compliance auditor</title>
+  <style>
+    :root { color-scheme: light; --ink:#17202a; --muted:#667085; --line:#d9dee7; --accent:#225ea8; --bg:#f6f8fb; --ok:#137333; --bad:#b42318; --warn:#9a6700; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color:var(--ink); background:var(--bg); }
+    header { background:#fff; border-bottom:1px solid var(--line); padding:14px 24px; display:flex; align-items:center; justify-content:space-between; }
+    header h1 { font-size:18px; margin:0; }
+    nav a { color:var(--accent); text-decoration:none; margin-left:16px; font-weight:600; }
+    main { max-width:1280px; margin:24px auto; padding:0 18px 48px; }
+    .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:18px; box-shadow:0 1px 2px rgba(16,24,40,.04); }
+    h2 { font-size:16px; margin:0 0 12px; }
+    h3 { font-size:14px; margin:16px 0 8px; }
+    .muted { color:var(--muted); }
+    .metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; margin:10px 0 16px; }
+    .metric { background:#f9fafc; border:1px solid var(--line); border-radius:8px; padding:9px 11px; }
+    .metric strong { display:block; font-size:20px; }
+    .filters { display:flex; gap:10px; flex-wrap:wrap; align-items:end; }
+    label.field { display:flex; flex-direction:column; gap:4px; font-weight:600; font-size:12px; color:var(--muted); }
+    input, select { border:1px solid var(--line); border-radius:7px; padding:7px 9px; font:inherit; background:#fff; color:var(--ink); }
+    button { border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:7px; padding:7px 13px; font:inherit; font-weight:700; cursor:pointer; }
+    button.secondary { background:#fff; color:var(--accent); }
+    button.bad { border-color:var(--bad); background:var(--bad); }
+    button.warn { border-color:var(--warn); background:var(--warn); }
+    table { width:100%; border-collapse:collapse; }
+    th, td { text-align:left; border-bottom:1px solid var(--line); padding:8px 6px; vertical-align:top; }
+    th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
+    tr.selected { background:#eef3fb; }
+    a { color:var(--accent); }
+    .reason { font-weight:700; }
+    .pill { display:inline-block; border-radius:999px; padding:1px 8px; font-size:12px; font-weight:700; background:#eef3fb; color:var(--accent); }
+    .pill.OPEN { background:#fff4e5; color:var(--warn); }
+    .pill.DECIDED { background:#e7f6ec; color:var(--ok); }
+    .turn { display:grid; grid-template-columns:120px 1fr; gap:10px; padding:8px 0; border-bottom:1px solid #eef1f6; }
+    .turn .who { color:var(--muted); font-size:12px; }
+    .turn .who strong { display:block; color:var(--ink); font-size:13px; }
+    mark { background:#fff1a8; padding:0 1px; border-radius:2px; }
+    .verdict { border:1px solid var(--line); border-radius:8px; padding:9px 11px; margin:7px 0; }
+    .verdict.VIOLATION { border-color:#f4c7c3; background:#fff8f7; }
+    .verdict.UNPROVABLE { border-color:#f2d58c; background:#fffaf0; }
+    .evidence { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; background:#f7f8fa; padding:6px 8px; border-radius:6px; white-space:pre-wrap; }
+    .error { border:1px solid #f4c7c3; background:#fff5f4; color:var(--bad); padding:10px 12px; border-radius:8px; margin-bottom:12px; }
+    .detail-grid { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(300px,.6fr); gap:18px; }
+    @media (max-width: 900px) { .detail-grid { grid-template-columns:1fr; } }
+    textarea { width:100%; min-height:74px; border:1px solid var(--line); border-radius:7px; padding:8px; font:inherit; }
+    .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Post-call compliance auditor</h1>
+  <nav><a href="/review">Review queue</a><a href="/reaudit">Re-audit</a></nav>
+</header>
+<main>
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  <section class="card">
+    <h2>Human review queue</h2>
+    <div class="metrics">
+      <div class="metric"><span class="muted">Total</span><strong>{{ summary.total }}</strong></div>
+      <div class="metric"><span class="muted">Open</span><strong>{{ summary.open }}</strong></div>
+      <div class="metric"><span class="muted">Decided</span><strong>{{ summary.decided }}</strong></div>
+    </div>
+    <form method="get" action="/review" class="filters">
+      <label class="field">Status
+        <select name="status">
+          <option value="OPEN" {% if status == 'OPEN' %}selected{% endif %}>Open</option>
+          <option value="DECIDED" {% if status == 'DECIDED' %}selected{% endif %}>Decided</option>
+          <option value="all" {% if status == 'all' %}selected{% endif %}>All</option>
+        </select>
+      </label>
+      <label class="field">Reason
+        <input type="text" name="reason" value="{{ reason }}" placeholder="VIOLATION, DLQ_AGED…">
+      </label>
+      <label class="field">Call ID
+        <input type="text" name="call_id" value="{{ call_id }}" placeholder="c_dev_0001">
+      </label>
+      <button type="submit">Filter</button>
+      <a href="/review?status=all">Clear</a>
+    </form>
+
+    <table style="margin-top:14px">
+      <thead>
+        <tr><th>Item</th><th>Call</th><th>Reason</th><th>Status</th><th>Started</th><th>Language</th><th>Violations</th><th>Ledger</th></tr>
+      </thead>
+      <tbody>
+      {% for item in items %}
+        <tr class="{% if selected_item_id == item.item_id %}selected{% endif %}">
+          <td><a href="/review/{{ item.item_id }}">#{{ item.item_id }}</a></td>
+          <td><a href="/review/{{ item.item_id }}">{{ item.call_id }}</a></td>
+          <td class="reason">{{ item.reason }}</td>
+          <td><span class="pill {{ item.status }}">{{ item.status }}</span></td>
+          <td>{{ item.started_at or '—' }}</td>
+          <td>{{ item.language or '—' }}</td>
+          <td>{{ item.violation_count }}</td>
+          <td>{{ item.ledger_state or '—' }}{% if item.ledger_reason %} <span class="muted">({{ item.ledger_reason }})</span>{% endif %}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="8" class="muted">No review items match these filters.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  {% if detail %}
+  {% set item = detail.item %}
+  <section class="card">
+    <h2>Call {{ detail.call_id }} · item #{{ item.item_id }} · <span class="pill {{ item.status }}">{{ item.status }}</span></h2>
+    <p class="muted">Reason: <strong>{{ item.reason }}</strong> · created {{ item.created_at }}</p>
+
+    <div class="detail-grid">
+      <div>
+        <h3>Transcript</h3>
+        {% for turn in detail.turns %}
+        <div class="turn">
+          <div class="who">
+            <strong>{{ turn.speaker or 'unknown' }}</strong>
+            {{ '%.2f'|format(turn.start or 0) }}–{{ '%.2f'|format(turn.end or 0) }}s
+            {% if turn.lang %}<div>{{ turn.lang }}{% if turn.asr_conf is not none %} · conf {{ '%.2f'|format(turn.asr_conf) }}{% endif %}</div>{% endif %}
+          </div>
+          <div>{% if turn.highlighted %}{{ turn.highlighted_html|safe }}{% else %}{{ turn.text }}{% endif %}</div>
+        </div>
+        {% else %}
+        <p class="muted">No transcript turns stored for this call.</p>
+        {% endfor %}
+      </div>
+
+      <div>
+        <h3>Call metadata</h3>
+        <p class="muted">
+          Started: {{ detail.metadata.started_at or '—' }}<br>
+          Ended: {{ detail.metadata.ended_at or '—' }}<br>
+          Language: {{ detail.metadata.language or '—' }}<br>
+          Disposition: {{ detail.metadata.telephony_disposition or detail.metadata.disposition or '—' }}<br>
+          Campaign: {{ detail.metadata.campaign_id or '—' }}
+        </p>
+        <h3>Ledger</h3>
+        <p class="muted">{{ detail.ledger.state if detail.ledger else '—' }}{% if detail.ledger and detail.ledger.reason %} · {{ detail.ledger.reason }}{% endif %}</p>
+
+        <h3>Verdicts & evidence</h3>
+        {% for verdict in detail.verdicts %}
+        <div class="verdict {{ verdict.verdict }}">
+          <strong>{{ verdict.policy_id }}</strong> v{{ verdict.policy_version }} ·
+          <strong>{{ verdict.verdict }}</strong>
+          {% if verdict.evidence %}
+          <div class="evidence">{{ verdict.evidence }}</div>
+          <div class="muted">turn {{ verdict.evidence_turn }}{% if verdict.evidence_time_start is not none %} · {{ '%.2f'|format(verdict.evidence_time_start) }}–{{ '%.2f'|format(verdict.evidence_time_end) }}s{% endif %}</div>
+          {% endif %}
+        </div>
+        {% else %}
+        <p class="muted">No verdicts stored.</p>
+        {% endfor %}
+
+        <h3>Reviewer decision</h3>
+        {% if detail.review_decisions %}
+        <ul>
+          {% for decision in detail.review_decisions %}
+          <li><strong>{{ decision.decision }}</strong> by {{ decision.reviewer }} on {{ decision.decided_at }}{% if decision.note %}<div class="muted">{{ decision.note }}</div>{% endif %}</li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="muted">No decisions yet.</p>
+        {% endif %}
+
+        <form method="post" action="/review/{{ item.item_id }}/decide">
+          <label class="field">Reviewer
+            <input type="text" name="reviewer" value="ui_reviewer">
+          </label>
+          <label class="field" style="margin-top:8px">Note
+            <textarea name="note" placeholder="Optional reviewer note"></textarea>
+          </label>
+          <div class="actions">
+            <button type="submit" name="decision" value="CONFIRM_VIOLATION" class="bad">Confirm violation</button>
+            <button type="submit" name="decision" value="FALSE_POSITIVE" class="secondary">False positive</button>
+            <button type="submit" name="decision" value="ESCALATE" class="warn">Escalate</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
+  {% else %}
+  <section class="card"><p class="muted">Select a review item to see its transcript, timestamps, and highlighted evidence.</p></section>
+  {% endif %}
+</main>
+</body>
+</html>

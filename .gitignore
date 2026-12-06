@@ -13,3 +13,7 @@ data/cache/
 # Generated benchmark inputs and replay fixtures
 data/benchmark/
 data/fixtures/
+
+# Generated synthetic load fixtures and audio adapter output
+tests/load/calls-*.jsonl
+data/audio/

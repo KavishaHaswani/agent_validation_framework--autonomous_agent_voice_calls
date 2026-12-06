@@ -3,7 +3,7 @@ DB ?= auditor.db
 ARGS ?=
 export PYTHONPATH := src
 
-.PHONY: run seed audit reaudit replay-dlq reconcile purge loadtest eval ui test
+.PHONY: run seed audit reaudit replay-dlq reconcile purge loadtest eval ui test synth-1k synth-100k synth-load audio-adapter
 
 run:
 	$(PYTHON) -m auditor.cli run --db $(DB) $(ARGS)
@@ -28,6 +28,17 @@ purge:
 
 loadtest:
 	$(PYTHON) -m auditor.cli loadtest $(ARGS)
+
+synth-1k:
+	$(PYTHON) -m synth.inject --n 1000 --out tests/load/calls-1k.jsonl $(ARGS)
+
+synth-100k:
+	$(PYTHON) -m synth.inject --n 100000 --out tests/load/calls-100k.jsonl $(ARGS)
+
+synth-load: synth-1k synth-100k
+
+audio-adapter:
+	$(PYTHON) -m synth.audio_adapter --input $(ARGS)
 
 eval:
 	$(PYTHON) -m auditor.cli eval $(ARGS)

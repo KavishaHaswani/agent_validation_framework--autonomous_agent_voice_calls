@@ -654,9 +654,14 @@ async def run_reaudit_async(
     deps_path: str | Path = DEFAULT_DEPS_PATH,
     prompt_style: str = "grouped",
     sync: bool = True,
+    job_id: Optional[int] = None,
     **kwargs: Any,
 ) -> ReauditResult:
-    """Execute a re-audit job, or return a preview when ``dry_run`` is true."""
+    """Execute a re-audit job, or return a preview when ``dry_run`` is true.
+
+    ``job_id`` lets a caller (for example the web UI) create the job row first
+    and then hand it to the background runner without creating a duplicate.
+    """
     if kwargs.get("selected_policies") is not None:
         policies = kwargs["selected_policies"]
     if policy_ids is not None:
@@ -702,12 +707,25 @@ async def run_reaudit_async(
         "rate_limit": rate_limit,
         "dry_run": False,
     }
+    params_json = json.dumps(params, sort_keys=True)
     with con:
-        cursor = con.execute(
-            "INSERT INTO reaudit_jobs (params_json, status, done, total) VALUES (?,?,?,?)",
-            (json.dumps(params, sort_keys=True), "QUEUED", 0, preview.affected_calls),
-        )
-        job_id = int(cursor.lastrowid)
+        if job_id is None:
+            cursor = con.execute(
+                "INSERT INTO reaudit_jobs (params_json, status, done, total) VALUES (?,?,?,?)",
+                (params_json, "QUEUED", 0, preview.affected_calls),
+            )
+            job_id = int(cursor.lastrowid)
+        else:
+            existing = con.execute(
+                "SELECT job_id FROM reaudit_jobs WHERE job_id = ?", (int(job_id),)
+            ).fetchone()
+            if existing is None:
+                raise KeyError(f"re-audit job not found: {job_id}")
+            con.execute(
+                "UPDATE reaudit_jobs SET params_json = ?, status = 'QUEUED', done = 0, total = ? "
+                "WHERE job_id = ?",
+                (params_json, preview.affected_calls, int(job_id)),
+            )
     started_at = now_iso()
     _update_job(con, job_id, status="RUNNING")
     if preview.affected_calls == 0:

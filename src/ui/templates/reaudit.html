@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Re-audit · Post-call compliance auditor</title>
+  <style>
+    :root { color-scheme: light; --ink:#17202a; --muted:#667085; --line:#d9dee7; --accent:#225ea8; --bg:#f6f8fb; --ok:#137333; --bad:#b42318; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color:var(--ink); background:var(--bg); }
+    header { background:#fff; border-bottom:1px solid var(--line); padding:14px 24px; display:flex; align-items:center; justify-content:space-between; }
+    header h1 { font-size:18px; margin:0; }
+    nav a { color:var(--accent); text-decoration:none; margin-left:16px; font-weight:600; }
+    main { max-width:1180px; margin:24px auto; padding:0 18px 48px; }
+    .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:18px; box-shadow:0 1px 2px rgba(16,24,40,.04); }
+    h2 { font-size:16px; margin:0 0 12px; }
+    h3 { font-size:14px; margin:18px 0 8px; }
+    .muted { color:var(--muted); }
+    .policies { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:8px 16px; }
+    .policy { display:flex; gap:8px; align-items:flex-start; padding:6px 8px; border:1px solid var(--line); border-radius:8px; }
+    .policy small { color:var(--muted); display:block; }
+    .badge { display:inline-block; background:#eef3fb; color:var(--accent); border-radius:999px; padding:0 8px; font-size:12px; font-weight:700; }
+    .row { display:flex; gap:12px; flex-wrap:wrap; align-items:end; margin-top:12px; }
+    label.field { display:flex; flex-direction:column; gap:4px; font-weight:600; font-size:12px; color:var(--muted); }
+    input[type=date], input[type=text] { border:1px solid var(--line); border-radius:7px; padding:8px 10px; font:inherit; color:var(--ink); background:#fff; }
+    button { border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:7px; padding:8px 14px; font:inherit; font-weight:700; cursor:pointer; }
+    button.secondary { background:#fff; color:var(--accent); }
+    button:disabled { opacity:.55; cursor:wait; }
+    .error { border:1px solid #f4c7c3; background:#fff5f4; color:var(--bad); padding:10px 12px; border-radius:8px; margin-top:12px; }
+    .metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin:12px 0; }
+    .metric { background:#f9fafc; border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+    .metric strong { display:block; font-size:20px; }
+    table { width:100%; border-collapse:collapse; }
+    th, td { text-align:left; border-bottom:1px solid var(--line); padding:8px 6px; vertical-align:top; }
+    th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
+    code { background:#f2f4f7; padding:1px 5px; border-radius:4px; }
+    .progress-wrap { margin-top:14px; }
+    .progress-track { height:16px; background:#e8edf5; border-radius:999px; overflow:hidden; border:1px solid var(--line); }
+    .progress-fill { height:100%; width:0; background:var(--accent); transition:width .3s ease; }
+    .progress-label { display:flex; justify-content:space-between; gap:12px; margin-bottom:5px; font-size:12px; color:var(--muted); }
+    .pill { display:inline-block; border-radius:999px; padding:1px 8px; font-size:12px; font-weight:700; background:#eef3fb; color:var(--accent); }
+    .pill.DONE { background:#e7f6ec; color:var(--ok); }
+    .pill.FAILED { background:#fdecea; color:var(--bad); }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Post-call compliance auditor</h1>
+  <nav><a href="/review">Review queue</a><a href="/reaudit">Re-audit</a></nav>
+</header>
+<main>
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  <section class="card">
+    <h2>Request a re-audit</h2>
+    <form id="reaudit-form" method="post">
+      <h3>Policies</h3>
+      <div class="policies">
+        {% for p in policies %}
+        <label class="policy">
+          <input type="checkbox" name="policies" value="{{ p.policy_id }}"
+                 {% if not selected or p.policy_id in selected %}checked{% endif %}>
+          <span><strong>{{ p.policy_id }}</strong> <span class="badge">v{{ p.version }}</span>
+            <small>{{ p.type }}{% if p.text %} · {{ p.text|truncate(110) }}{% endif %}</small>
+          </span>
+        </label>
+        {% else %}
+        <p class="muted">No policies loaded yet. Seed the database or check <code>config/policies.yaml</code>.</p>
+        {% endfor %}
+      </div>
+
+      <div class="row">
+        <label class="field">Calls since
+          <input type="date" name="since" value="{{ since }}">
+        </label>
+        <label class="field">Calls until
+          <input type="date" name="until" value="{{ until }}">
+        </label>
+        <label class="policy" style="border:0;padding:0">
+          <input type="hidden" name="include_dependents" value="0">
+          <input type="checkbox" name="include_dependents" value="1" {% if include_dependents %}checked{% endif %}>
+          <span>Include dependents</span>
+        </label>
+      </div>
+      <div class="row">
+        <button type="submit" formaction="/reaudit/preview">Preview</button>
+        <button type="submit" id="run-button" class="secondary" formaction="/reaudit/run">Run re-audit</button>
+        <span id="run-hint" class="muted"></span>
+      </div>
+    </form>
+  </section>
+
+  {% if preview %}
+  <section class="card">
+    <h2>Preview</h2>
+    <div class="metrics">
+      <div class="metric"><span class="muted">Affected calls</span><strong>{{ preview.affected_calls }}</strong></div>
+      <div class="metric"><span class="muted">Affected pairs</span><strong>{{ preview.affected_pairs }}</strong></div>
+      <div class="metric"><span class="muted">Estimated LLM calls</span><strong>{{ preview.estimated_llm_calls }}</strong></div>
+    </div>
+    <p class="muted">Policies: {{ preview.affected_policies|join(', ') or 'none' }}
+      {% if preview.bumped_versions %} · bumped dependents: {{ preview.bumped_versions }}{% endif %}
+    </p>
+    {% if preview.pairs %}
+    <table>
+      <thead><tr><th>Call</th><th>Policy</th></tr></thead>
+      <tbody>
+      {% for pair in preview.pairs[:200] %}
+        <tr><td>{{ pair[0] }}</td><td>{{ pair[1] }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if preview.pairs|length > 200 %}<p class="muted">… and {{ preview.pairs|length - 200 }} more pair(s).</p>{% endif %}
+    {% else %}
+    <p class="muted">No calls need re-auditing for this selection.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>Progress</h2>
+    <div id="progress-wrap" class="progress-wrap" {% if not active_job_id %}hidden{% endif %}>
+      <div class="progress-label"><span id="progress-text">Waiting for job…</span><span id="progress-percent">0%</span></div>
+      <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+    </div>
+    <p id="progress-idle" class="muted" {% if active_job_id %}hidden{% endif %}>Start a run to see live progress.</p>
+  </section>
+
+  <section class="card">
+    <h2>Past re-audit jobs</h2>
+    <table>
+      <thead><tr><th>Job</th><th>Status</th><th>Progress</th><th>Policies</th><th>Range</th></tr></thead>
+      <tbody>
+      {% for job in jobs %}
+        <tr>
+          <td>#{{ job.job_id }}</td>
+          <td><span class="pill {{ job.status }}">{{ job.status }}</span></td>
+          <td>{{ job.done }}/{{ job.total }} ({{ job.percent }}%)</td>
+          <td>{{ job.params.get('requested_policies', [])|join(', ') or 'all' }}{% if job.params.get('include_dependents') %} + deps{% endif %}</td>
+          <td>{{ job.params.get('since') or 'any' }} → {{ job.params.get('until') or 'any' }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5" class="muted">No re-audit jobs yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</main>
+<script>
+(function () {
+  const form = document.getElementById('reaudit-form');
+  const runButton = document.getElementById('run-button');
+  const hint = document.getElementById('run-hint');
+  const wrap = document.getElementById('progress-wrap');
+  const idle = document.getElementById('progress-idle');
+  const fill = document.getElementById('progress-fill');
+  const text = document.getElementById('progress-text');
+  const percent = document.getElementById('progress-percent');
+  let timer = null;
+
+  function showProgress(job) {
+    wrap.hidden = false;
+    idle.hidden = true;
+    const pct = Number(job.percent || 0);
+    fill.style.width = Math.max(0, Math.min(100, pct)) + '%';
+    percent.textContent = pct.toFixed(1) + '%';
+    text.textContent = 'Job #' + job.job_id + ' · ' + job.status + ' · ' + job.done + '/' + job.total;
+  }
+
+  async function poll(jobId) {
+    try {
+      const response = await fetch('/reaudit/jobs/' + encodeURIComponent(jobId), {headers: {'Accept': 'application/json'}});
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const job = await response.json();
+      showProgress(job);
+      if (job.status === 'DONE' || job.status === 'FAILED') {
+        if (timer) clearInterval(timer);
+        hint.textContent = job.status === 'DONE' ? 'Completed.' : 'Job failed.';
+        setTimeout(() => window.location.reload(), 700);
+      }
+    } catch (err) {
+      if (timer) clearInterval(timer);
+      hint.textContent = 'Could not read job status: ' + err.message;
+    }
+  }
+
+  runButton.addEventListener('click', async function (event) {
+    event.preventDefault();
+    runButton.disabled = true;
+    hint.textContent = 'Starting…';
+    try {
+      const response = await fetch('/reaudit/run', {
+        method: 'POST',
+        body: new FormData(form),
+        headers: {'Accept': 'application/json'}
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || ('HTTP ' + response.status));
+      showProgress({job_id: payload.job_id, status: payload.status, done: 0, total: payload.total, percent: 0});
+      hint.textContent = 'Running job #' + payload.job_id + '…';
+      if (timer) clearInterval(timer);
+      timer = setInterval(() => poll(payload.job_id), 1000);
+      poll(payload.job_id);
+    } catch (err) {
+      hint.textContent = 'Run failed: ' + err.message;
+      runButton.disabled = false;
+    }
+  });
+
+  const activeJobId = {{ (active_job_id or '')|tojson }};
+  if (activeJobId) {
+    timer = setInterval(() => poll(activeJobId), 1000);
+    poll(activeJobId);
+  }
+})();
+</script>
+</body>
+</html>
