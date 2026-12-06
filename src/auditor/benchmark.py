@@ -117,6 +117,7 @@ class StyleMetrics:
     blocked_overrides: int = 0
     sampled_clear_passes: int = 0
     sample_misses: int = 0
+    first_error: Optional[str] = None
 
     @property
     def total_tokens(self) -> int:
@@ -170,6 +171,7 @@ class StyleMetrics:
             "llm_calls_per_call": round(self.llm_calls_per_call, 3),
             "avg_latency_ms": round(self.avg_latency_ms, 2),
             "errors": self.errors,
+            "first_error": self.first_error,
             "ungrounded_quotes": self.ungrounded_quotes,
             "blocked_overrides": self.blocked_overrides,
             "sampled_clear_passes": self.sampled_clear_passes,
@@ -237,6 +239,8 @@ async def evaluate_style(
         metrics.llm_calls += result.llm_calls
         metrics.latency_ms += result.latency_ms
         metrics.errors += len(result.errors)
+        if result.errors and metrics.first_error is None:
+            metrics.first_error = result.errors[0]
         metrics.ungrounded_quotes += result.ungrounded_quotes
         metrics.blocked_overrides += result.blocked_overrides
         metrics.sampled_clear_passes += len(result.sampled_clear_passes)
@@ -460,19 +464,49 @@ def main() -> None:
     def factory(style: str) -> LLMClient:
         return client
 
-    results = asyncio.run(
-        run_comparison(
-            calls,
-            policies,
-            styles,
-            factory,
-            sample_rate=args.sample_rate,
-            apply_sampled_llm=args.apply_sampled_llm,
+    sample_calls = None
+    if args.record_fixtures:
+        sample_calls = load_calls(DEFAULT_SAMPLE_DIR / "dev.jsonl") + load_calls(
+            DEFAULT_SAMPLE_DIR / "test.jsonl"
         )
-    )
+        if args.limit:
+            sample_calls = sample_calls[: args.limit]
+
+    async def _run_async() -> tuple[dict[str, Any], Optional[int]]:
+        try:
+            results = await run_comparison(
+                calls,
+                policies,
+                styles,
+                factory,
+                sample_rate=args.sample_rate,
+                apply_sampled_llm=args.apply_sampled_llm,
+            )
+            recorded = None
+            if sample_calls is not None:
+                recorded = await record_fixtures_for_calls(
+                    sample_calls,
+                    policies,
+                    styles,
+                    client,
+                    args.fixtures,
+                    sample_rate=args.sample_rate,
+                )
+            return results, recorded
+        finally:
+            close = getattr(client, "close", None)
+            if close is not None:
+                await close()
+
+    results, recorded_count = asyncio.run(_run_async())
     winner = select_winner(results, pricing)
     _print_table(results, pricing)
     print(f"\nwinning style: {winner}")
+    if any(metrics.first_error for metrics in results.values()):
+        print("\nerrors:")
+        for style, metrics in results.items():
+            if metrics.first_error:
+                print(f"  {style}: {metrics.first_error}")
     if cache is not None:
         print(json.dumps(cache.stats(), indent=2))
 
@@ -491,32 +525,13 @@ def main() -> None:
     print(f"wrote {out_path}")
 
     if args.record_fixtures:
-        sample_calls = load_calls(DEFAULT_SAMPLE_DIR / "dev.jsonl") + load_calls(
-            DEFAULT_SAMPLE_DIR / "test.jsonl"
-        )
-        if args.limit:
-            sample_calls = sample_calls[: args.limit]
-        count = asyncio.run(
-            record_fixtures_for_calls(
-                sample_calls,
-                policies,
-                styles,
-                client,
-                args.fixtures,
-                sample_rate=args.sample_rate,
-            )
-        )
-        print(f"recorded {count} replay fixtures in {args.fixtures}")
+        print(f"recorded {recorded_count} replay fixtures in {args.fixtures}")
         if model_label.startswith("heuristic"):
             print(
                 "NOTE: fixtures were recorded from the deterministic heuristic mock, "
                 "not from a real model.",
                 file=sys.stderr,
             )
-
-    close = getattr(client, "close", None)
-    if close is not None:
-        asyncio.run(close())
 
 
 if __name__ == "__main__":
